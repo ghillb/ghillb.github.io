@@ -20,7 +20,7 @@ Highlights:
 - Start and monitor commands in managed tmux sessions
 - Machine-readable JSON output for agent integrations
 - Reconcile runtime state and prune finished resources
-- Optional beads backend via `bd`
+- Optional [beads](https://github.com/steveyegge/beads) task tracking backend
 
 Links:
 - GitHub: https://github.com/ghillb/swarmux
