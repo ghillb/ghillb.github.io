@@ -1,5 +1,5 @@
 ---
-title: "swarmux: tmux-first local swarm orchestration"
+title: "swarmux: tmux-first local agent swarm orchestration"
 date: 2026-03-06T13:20:00Z
 draft: false
 tags: ["by gh", "rust", "cli", "tmux", "agents", "automation"]
