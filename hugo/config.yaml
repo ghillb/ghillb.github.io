@@ -61,7 +61,7 @@ params:
     - name: "github"
       url: "https://github.com/ghillb"
     - name: "email"
-      url: "mailto:gero.hillebrandt.pm@gmail.com"
+      url: "mailto:gero.hillebrandt@pm.me"
 
   fuseOpts:
     isCaseSensitive: false
