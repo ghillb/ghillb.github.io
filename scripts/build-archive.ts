@@ -57,7 +57,7 @@ function page(path: string, title: string, body: string, post?: PostDetails) {
   <meta name="description" content="${escapeMarkup(post ? post.title : description)}">
   <title>${escapeMarkup(title)} — ${feedTitle}</title>
   <link rel="canonical" href="${canonical}">
-  <link rel="icon" href="/favicon.png">
+  <link rel="icon" href="/favicon-orbit.png">
   <link rel="alternate" type="application/rss+xml" title="${feedTitle}" href="/index.xml">
   <link rel="stylesheet" href="/reading.css">
   ${cover}
