@@ -2,7 +2,7 @@
 
 Personal website with an interactive Three.js binary black hole and a writing archive. The site uses Vite and Bun and is hosted on GitHub Pages.
 
-Hold either black hole to start the merger. Reset restores the binary.
+Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary.
 
 ## Development
 

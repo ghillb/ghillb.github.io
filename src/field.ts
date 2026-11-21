@@ -318,10 +318,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     );
     renderer.render(scene, camera);
     positionTargets();
-    controls.draw(
-      age, [major, minor], [hole.gas.profile.primary.horizon, hole.gas.profile.secondary.horizon],
-      system.matrixWorld, camera, width, height,
-    );
+    controls.draw(age);
     if (!paused || controls.holding) schedule();
   }
 
