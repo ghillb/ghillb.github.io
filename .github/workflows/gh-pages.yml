@@ -1,72 +1,41 @@
-name: github pages
+name: Deploy site to GitHub Pages
 
 on:
   push:
-    branches:
-    - 'main'
-
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      HUGO_VERSION: 0.154.2
+    permissions:
+      contents: read
+      pages: read
     steps:
-      - name: Install Hugo CLI
-        run: |
-          wget -O ${{ runner.temp }}/hugo.deb https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb \
-          && sudo dpkg -i ${{ runner.temp }}/hugo.deb          
       - name: Checkout
         uses: actions/checkout@v6.0.1
-        with:
-          submodules: recursive
-          ref: 'main'
-          fetch-depth: 0
-          lfs: true
-      - name: Fetch LFS objects
-        run: |
-          git lfs install --local
-          git lfs pull
-          git lfs checkout
-      - name: Verify LFS assets
-        run: |
-          if grep -q "oid sha256:" hugo/static/img/tmgc-cover.webp; then
-            echo "LFS pointer detected in hugo/static/img/tmgc-cover.webp"
-            exit 1
-          fi
       - name: Setup Pages
-        id: pages
         uses: actions/configure-pages@v5.0.0
-      - name: Build with Hugo
-        env:
-          HUGO_ENVIRONMENT: production
-          HUGO_ENV: production
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Build site
         run: |
-          cd hugo
-          hugo \
-            --gc \
-            --minify \
-            --baseURL "${{ steps.pages.outputs.base_url }}/"          
+          bun install --frozen-lockfile
+          bun run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4.0.0
         with:
-          path: ./hugo/public
+          path: dist
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

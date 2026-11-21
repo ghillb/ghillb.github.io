@@ -1,10 +1,12 @@
 {
-  "name": "ghillb-threejs-prototype",
+  "name": "gerohillebrandt.de",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.4.4",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build && bun scripts/build-archive.ts",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@fontsource-variable/space-grotesk": "^5.2.10",
@@ -13,6 +15,7 @@
     "three": "^0.183.2"
   },
   "devDependencies": {
+    "@types/node": "24",
     "@types/three": "^0.183.1",
     "@webgpu/types": "^0.1.74",
     "typescript": "^5.9.3",
