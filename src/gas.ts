@@ -5,6 +5,7 @@ const turn = Math.PI * 2;
 export const gasSubsteps = 2;
 export const radialStep = simulationStep / gasSubsteps;
 export type DiskStyle = "classic" | "tidal";
+export const defaultDiskStyle: DiskStyle = "tidal";
 
 export interface GasLayout {
   angularCells: number;
@@ -274,7 +275,9 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
   };
 }
 
-export function createGas(style: DiskStyle = "classic", layout = gasProfiles[style].layout, startTick = 0) {
+export function createGas(
+  style: DiskStyle = defaultDiskStyle, layout = gasProfiles[style].layout, startTick = 0,
+) {
   const profile = gasProfiles[style];
   const major = createGasDisk(profile.primary, layout, profile.tidal);
   const minor = createGasDisk(profile.secondary, layout, profile.tidal);

@@ -18,7 +18,12 @@
       <div class="hud-frame" aria-hidden="true"></div>
 
       <header class="top-hud">
-        <span class="identity-mark" role="img" aria-label="gerohillebrandt.de" title="gerohillebrandt.de"></span>
+        <div class="site-identity">
+          <button type="button" id="site-mark" class="site-mark" aria-label="Site address" title="gerohillebrandt.de" aria-describedby="site-tooltip" aria-expanded="false" aria-controls="site-tooltip">
+            <span class="identity-mark" aria-hidden="true"></span>
+          </button>
+          <span id="site-tooltip" class="site-tooltip" role="tooltip" hidden>gerohillebrandt.de</span>
+        </div>
         <div class="flight-controls" role="group" aria-label="View controls">
           <button type="button" id="motion" class="hud-button" aria-label="Pause orbital motion" title="Pause orbital motion" hidden>
             <span class="pause-icon" aria-hidden="true"></span>
@@ -39,15 +44,12 @@
       </nav>
 
       <div id="flight-hud" class="flight-hud" hidden>
-        <p class="flight-hint">
-          <span class="orbit-icon" aria-hidden="true"></span>
-          <span><span class="desktop-hint">Drag to orbit · Scroll to zoom · </span>Select a contact</span>
-        </p>
+        <p class="flight-hint">Drag to orbit · Scroll to zoom</p>
         <div class="flight-settings" role="group" aria-label="Rendering settings">
           <span class="flight-select">
             <select id="disk-style" aria-label="Accretion disk style">
               <option value="classic">Spiral disks</option>
-              <option value="tidal">Classic disks</option>
+              <option value="tidal" selected>Classic disks</option>
             </select>
           </span>
           <span class="flight-select">

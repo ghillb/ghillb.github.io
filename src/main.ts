@@ -16,6 +16,8 @@ const targets = element("#targets");
 const contactsList = element("#contacts-list");
 const contactLinks = element("#contact-links");
 const contactsToggle = element<HTMLButtonElement>("#contacts-toggle");
+const siteMark = element<HTMLButtonElement>("#site-mark");
+const siteTooltip = element("#site-tooltip");
 const motion = element<HTMLButtonElement>("#motion");
 const reset = element<HTMLButtonElement>("#reset");
 const diskStyle = element<HTMLSelectElement>("#disk-style");
@@ -48,6 +50,11 @@ let opener: HTMLElement | undefined;
 function showContacts(open: boolean) {
   contactsList.hidden = !open;
   contactsToggle.setAttribute("aria-expanded", String(open));
+}
+
+function showSiteTooltip(open: boolean) {
+  siteTooltip.hidden = !open;
+  siteMark.setAttribute("aria-expanded", String(open));
 }
 
 function setAvailability(next: boolean) {
@@ -142,13 +149,18 @@ for (const post of posts) {
 }
 
 contactsToggle.addEventListener("click", () => showContacts(contactsList.hidden));
+siteMark.addEventListener("click", () => showSiteTooltip(siteTooltip.hidden));
+window.addEventListener("pointerdown", (event) => {
+  if (!siteTooltip.hidden && event.target instanceof Node
+    && !siteMark.contains(event.target) && !siteTooltip.contains(event.target)) showSiteTooltip(false);
+});
 motion.addEventListener("click", () => {
   paused = !paused;
   updateMotion();
 });
 reset.addEventListener("click", () => field?.reset());
 diskStyle.addEventListener("change", () => {
-  diskStyle.value = field?.setDiskStyle(diskStyle.value === "tidal" ? "tidal" : "classic") ?? "classic";
+  if (field) diskStyle.value = field.setDiskStyle(diskStyle.value === "tidal" ? "tidal" : "classic");
 });
 skyStyle.addEventListener("change", () => {
   skyStyle.value = field?.setSkyStyle(skyStyle.value === "classic" ? "classic" : "crisp") ?? "crisp";
@@ -254,7 +266,10 @@ dialog.addEventListener("click", (event) => {
 window.addEventListener("popstate", routeChanged);
 window.addEventListener("hashchange", routeChanged);
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !dialog.open && !contactsList.hidden) {
+  if (event.key !== "Escape" || dialog.open) return;
+  if (!siteTooltip.hidden) {
+    showSiteTooltip(false);
+  } else if (!contactsList.hidden) {
     showContacts(false);
     contactsToggle.focus();
   }
@@ -279,7 +294,7 @@ async function initialize() {
       }
     }
     field = createField(scene, { targets: targetsById, paused: paused || dialog.open, webgpu, onAvailability: setAvailability });
-    diskStyle.value = "classic";
+    if (scene.dataset.diskStyle) diskStyle.value = scene.dataset.diskStyle;
     skyStyle.value = "crisp";
     scene.dataset.renderer = webgpu?.kind ?? "webgl";
     scene.dataset.quality = webgpu?.highQuality ? "high" : "standard";

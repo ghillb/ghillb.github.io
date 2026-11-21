@@ -124,7 +124,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const displayScale = new Vector3(1, 1, 1);
   const major = new Vector3();
   const minor = new Vector3();
-  let activePointer: { id: number; x: number; y: number } | null = null;
+  const pointers = new Map<number, { x: number; y: number; type: string }>();
   let zoom = 1;
   let remaining = 0;
   let nextForecast = 0;
@@ -138,7 +138,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   let raf = 0;
   let paused = options.paused;
   let benchmarking = false;
-  let diskStyle: DiskStyle = "classic";
+  let diskStyle: DiskStyle = hole.gas.profile.tidal ? "tidal" : "classic";
   host.dataset.diskStyle = diskStyle;
   let skyStyle: "crisp" | "classic" = "crisp";
   host.dataset.skyStyle = skyStyle;
@@ -200,7 +200,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }
 
   function updateResolution(dt: number) {
-    if (dt <= 0 || dt > 300 || activePointer) return;
+    if (dt <= 0 || dt > 300 || pointers.size) return;
     averageMs = MathUtils.lerp(averageMs, dt, .08);
     slowFrames = averageMs > 38 ? slowFrames + 1 : 0;
     fastFrames = averageMs < 21 ? fastFrames + 1 : 0;
@@ -287,7 +287,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     comet.draw(displayScale, height * renderer.getPixelRatio(), time);
     system.updateMatrixWorld(true);
     renderer.clear();
-    hole.render(renderer, camera, system, major, minor, time, benchmarkDrag ?? (activePointer !== null), compact, paused || benchmarking ? 1 : beautyScale);
+    hole.render(renderer, camera, system, major, minor, time, benchmarkDrag ?? (pointers.size > 0), compact, paused || benchmarking ? 1 : beautyScale);
     renderer.render(scene, camera);
     positionTargets();
     if (!paused) schedule();
@@ -307,6 +307,14 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     if (next === paused) return;
     paused = next;
     previousFrame = null;
+    schedule();
+  }
+
+  function updateZoom(next: number) {
+    const clamped = MathUtils.clamp(next, .62, 2);
+    if (clamped === zoom) return;
+    camera.zoom = zoom = clamped;
+    camera.updateProjectionMatrix();
     schedule();
   }
 
@@ -422,20 +430,30 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
 
   host.addEventListener("pointerdown", (event) => {
-    if (!available || benchmarking || activePointer || event.button !== 0) return;
-    activePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    if (!available || benchmarking || pointers.size >= 2 || event.button !== 0) return;
+    const [first] = pointers.values();
+    if (first && (first.type !== "touch" || event.pointerType !== "touch")) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
     host.setPointerCapture(event.pointerId);
   }, listen);
 
   host.addEventListener("pointermove", (event) => {
-    if (activePointer?.id !== event.pointerId) return;
-    const dx = event.clientX - activePointer.x;
-    const dy = event.clientY - activePointer.y;
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer || !available || benchmarking) return;
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
+    const [first, second] = pointers.values();
+    const initialDistance = first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    if (first && second) {
+      const distance = Math.hypot(first.x - second.x, first.y - second.y);
+      if (initialDistance > 1 && distance > 1) updateZoom(zoom * distance / initialDistance);
+      return;
+    }
     const distance = Math.hypot(dx, dy);
     if (distance === 0) return;
 
-    activePointer.x = event.clientX;
-    activePointer.y = event.clientY;
     // Accumulate each drag in view coordinates so it stays responsive past either pole.
     dragAxis.set(dy / distance, dx / distance, 0);
     dragRotation.setFromAxisAngle(dragAxis, distance * 0.004);
@@ -443,19 +461,18 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     schedule();
   }, listen);
 
-  host.addEventListener("lostpointercapture", () => {
-    activePointer = null;
-    schedule();
-  }, listen);
+  function finishPointer(event: PointerEvent) {
+    if (pointers.delete(event.pointerId)) schedule();
+  }
+  host.addEventListener("pointerup", finishPointer, listen);
+  host.addEventListener("pointercancel", finishPointer, listen);
+  host.addEventListener("lostpointercapture", finishPointer, listen);
 
   host.addEventListener("wheel", (event) => {
     if (!available || benchmarking || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const distance = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
-    zoom = MathUtils.clamp(zoom * Math.exp(-distance * 0.001), 0.77, 2.0);
-    camera.zoom = zoom;
-    camera.updateProjectionMatrix();
-    schedule();
+    updateZoom(zoom * Math.exp(-distance * 0.001));
   }, { ...listen, passive: false });
 
   renderer.domElement.addEventListener("webglcontextlost", (event) => {

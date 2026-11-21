@@ -64,7 +64,7 @@ export function createBlackHole() {
     uPrimary: { value: view.primaryFrame },
     uSecondary: { value: view.secondaryFrame },
     uSecondaryNear: { value: 0 },
-    uTidalDisk: { value: 0 },
+    uTidalDisk: { value: Number(gas.profile.tidal) },
     uClassicSky: { value: 0 },
   };
   const screen = new Scene();

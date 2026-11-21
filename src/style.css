@@ -121,6 +121,32 @@ h1, h2, p { margin: 0; }
   gap: 12px;
   pointer-events: none;
 }
+.site-identity { position: relative; }
+.site-mark {
+  display: grid;
+  place-items: center start;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.site-tooltip {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: #f4d6b9;
+  background: #1a100b;
+  font: .73rem/1.2 var(--mono);
+  white-space: nowrap;
+  pointer-events: auto;
+}
 .identity-mark {
   width: 27px;
   height: 27px;
@@ -129,11 +155,10 @@ h1, h2, p { margin: 0; }
   border-radius: 50%;
   background: #2d1a10;
   position: relative;
-  pointer-events: auto;
 }
 .identity-mark::before { content: ""; position: absolute; inset: 7px 4px; border: 1px solid var(--accent); border-radius: 50%; transform: rotate(-33deg); }
 .identity-mark::after { content: ""; position: absolute; top: 10px; left: 10px; width: 5px; height: 5px; background: var(--accent); border-radius: 50%; }
-.flight-controls { display: flex; gap: 6px; pointer-events: auto; }
+.flight-controls { display: flex; gap: 6px; pointer-events: auto; touch-action: manipulation; }
 .hud-button {
   display: inline-flex;
   align-items: center;
@@ -270,10 +295,6 @@ h1, h2, p { margin: 0; }
 }
 
 .flight-hint {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 26px;
   white-space: nowrap;
 }
 .flight-settings { display: flex; align-items: center; gap: 12px; }
@@ -302,7 +323,6 @@ h1, h2, p { margin: 0; }
 }
 .flight-select select:hover, .flight-select select:focus-visible { color: var(--paper); }
 .flight-select option { color: var(--paper); background: #20140e; }
-.orbit-icon { width: 14px; height: 8px; border: 1px solid var(--accent); border-radius: 50%; transform: rotate(-27deg); }
 .contacts-list {
   position: absolute;
   z-index: 6;
@@ -403,7 +423,7 @@ h1, h2, p { margin: 0; }
   .hud-button { min-height: 37px; padding-inline: 7px; font-size: .68rem; }
   .flight-controls { gap: 4px; }
   .flight-controls .hud-button { width: 36px; min-height: 36px; }
-  .desktop-hint { display: none; }
+  .flight-hint { display: none; }
   .contacts-list { top: max(61px, calc(env(safe-area-inset-top) + 47px)); right: 15px; }
   .flight-hud { bottom: max(14px, calc(env(safe-area-inset-bottom) + 7px)); font-size: .69rem; }
   .target { --target-size: 48px; }

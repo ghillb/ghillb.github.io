@@ -1,6 +1,6 @@
 import { Quaternion, Vector2, Vector4 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
-import { gasProfiles, type DiskStyle } from "./gas";
+import { defaultDiskStyle, gasProfiles, type DiskStyle } from "./gas";
 import { createDeflectionTable } from "./lensing";
 import { createOpticalView, lensFrustum, shouldResizeLens } from "./optical-view";
 import { createWebGpuGas } from "./webgpu-gas";
@@ -16,7 +16,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
       : layout;
     return createWebGpuGas(device, style, sized, tick);
   }
-  let gas = createDiskGas("classic", 0);
+  let gas = createDiskGas(defaultDiskStyle, 0);
   const view = createOpticalView();
   const drawingBuffer = new Vector2();
   const lastOrientation = new Quaternion(0, 0, 0, 0);
