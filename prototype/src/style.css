@@ -235,6 +235,13 @@ h1, h2, p { margin: 0; }
 }
 .target:hover .target-label, .target:focus-visible .target-label { border-color: var(--accent); color: #fff4dc; background: #4a2b17; }
 
+.disk-style {
+  position: absolute;
+  z-index: 5;
+  right: max(38px, calc(env(safe-area-inset-right) + 16px));
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 17px));
+}
+
 .flight-hint {
   position: absolute;
   bottom: max(24px, calc(env(safe-area-inset-bottom) + 13px));
@@ -355,7 +362,8 @@ h1, h2, p { margin: 0; }
   .flight-controls { gap: 4px; }
   .desktop-hint { display: none; }
   .contacts-list { top: max(61px, calc(env(safe-area-inset-top) + 47px)); right: 15px; }
-  .flight-hint { bottom: max(16px, calc(env(safe-area-inset-bottom) + 9px)); }
+  .disk-style { right: max(15px, calc(env(safe-area-inset-right) + 8px)); bottom: max(16px, calc(env(safe-area-inset-bottom) + 9px)); }
+  .flight-hint { left: max(15px, calc(env(safe-area-inset-left) + 8px)); bottom: max(25px, calc(env(safe-area-inset-bottom) + 18px)); padding-inline: 0; transform: none; }
   .target { --target-size: 48px; }
   .target-label { font-size: .71rem; padding: 4px 6px; }
   .entry { inset-inline: 12px; width: auto; max-height: min(84dvh, 740px); }

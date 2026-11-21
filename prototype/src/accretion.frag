@@ -21,6 +21,7 @@ uniform vec4 uSecondary;
 uniform vec4 uPrimaryLens;
 uniform vec4 uSecondaryLens;
 uniform float uSecondaryNear;
+uniform float uTidalDisk;
 varying vec2 vScreen;
 
 const float PI = 3.14159265359;
@@ -81,16 +82,31 @@ vec3 distantSky(vec3 direction) {
 vec4 emitGas(sampler2D gas, float angle, float radius, float outer, float angularMomentum) {
   float radial = (radius - INNER_DISK) / (outer - INNER_DISK);
   vec2 samplePosition = vec2(angle / (2.0 * PI), radial);
-  vec2 matter = texture2D(gas, samplePosition).rg;
-  float edge = smoothstep(0.0, .035, radial) * (1.0 - smoothstep(.91, 1.0, radial));
-  float density = matter.r * edge;
+  vec3 matter = texture2D(gas, samplePosition).rgb;
   float omega = inversesqrt(2.0 * radius * radius * radius);
   float shift = sqrt(max(.1, 1.0 - 1.5 / radius)) / max(.44, 1.0 + omega * angularMomentum);
   float beam = pow(clamp(shift, .39, 1.55), 3.0);
-  float heat = clamp((matter.g - .082) * 3.9 * shift, 0.0, 1.0);
-  vec3 ember = mix(vec3(.74, .067, .006), vec3(1.0, .37, .064), smoothstep(.13, .61, heat));
-  vec3 spectrum = mix(ember, vec3(1.0, .84, .56), smoothstep(.57, 1.0, heat));
-  vec3 emission = spectrum * density * beam * (2.05 + heat * 4.8);
+  if (uTidalDisk < .5) {
+    float density = matter.r * smoothstep(0.0, .035, radial) * (1.0 - smoothstep(.91, 1.0, radial));
+    float heat = clamp((matter.g - .082) * 3.9 * shift, 0.0, 1.0);
+    vec3 ember = mix(vec3(.74, .067, .006), vec3(1.0, .37, .064), smoothstep(.13, .61, heat));
+    vec3 spectrum = mix(ember, vec3(1.0, .84, .56), smoothstep(.57, 1.0, heat));
+    return vec4(spectrum * density * beam * (2.05 + heat * 4.8), min(1.0, density * 3.0));
+  }
+  float density = matter.r * smoothstep(0.0, .055, radial) * (1.0 - smoothstep(.83, 1.0, radial));
+  // Zero-torque thin-disk profile, normalized to its peak at (49/36) r_in.
+  float innerRatio = INNER_DISK / radius;
+  float viscousFlux = 17.65 * innerRatio * innerRatio * innerRatio * (1.0 - sqrt(innerRatio));
+  float outerResponse = smoothstep(.14, .62, radial);
+  float wave = (2.0 * matter.b - 1.0) * outerResponse;
+  float crest = max(0.0, wave);
+  float trough = max(0.0, -wave);
+  float stirring = smoothstep(.03, .27, matter.g) * outerResponse;
+  float heat = clamp(sqrt(sqrt(max(0.0, viscousFlux))) * shift * .64 + crest * .27 + stirring * .12, 0.0, 1.0);
+  vec3 ember = mix(vec3(.74, .055, .005), vec3(1.0, .26, .040), smoothstep(.13, .70, heat));
+  vec3 spectrum = mix(ember, vec3(1.0, .70, .38), smoothstep(.68, .99, heat));
+  float power = (.58 + 2.10 * viscousFlux) * (1.0 - .48 * trough) + crest * (2.9 + 1.5 * stirring);
+  vec3 emission = spectrum * density * beam * power;
   return vec4(emission, min(1.0, density * 3.0));
 }
 

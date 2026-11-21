@@ -1,28 +1,70 @@
 import { DataTexture, LinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector3 } from "three";
-import { binaryAt, majorMass, minorMass, simulationStep } from "./dynamics";
+import { binaryAt, binarySeparation, majorMass, minorMass, simulationStep } from "./dynamics";
 
-const angularCells = 192;
-const radialCells = 48;
-const particlesPerDisk = 5700;
 const turn = Math.PI * 2;
-const gasSubsteps = 2;
-const radialStep = simulationStep / gasSubsteps;
+export const gasSubsteps = 2;
+export const radialStep = simulationStep / gasSubsteps;
+export type DiskStyle = "classic" | "tidal";
 
-function model(mass: number, horizon: number, outer: number, tilt: number, inclination: number, minor: boolean) {
-  const x = new Vector3(Math.cos(tilt), Math.sin(tilt), 0);
-  const y = new Vector3(-x.y * inclination, x.x * inclination, Math.sqrt(1 - inclination ** 2));
-  return { mass, horizon, outer, x, y, normal: new Vector3().crossVectors(x, y), minor };
+export interface GasLayout {
+  angularCells: number;
+  radialCells: number;
+  particlesPerDisk: number;
 }
 
-export const primaryDisk = model(majorMass, .218, 6.05, -.26, .75, false);
-export const secondaryDisk = model(minorMass, primaryDisk.horizon * minorMass / majorMass, 7.1, .31, -.86, true);
+function tidalOuter(mass: number, companionMass: number, horizon: number) {
+  const ratio = Math.cbrt(mass / companionMass);
+  // Approximate tidal truncation inside the Eggleton Roche-lobe radius.
+  const lobeRadius = binarySeparation * .49 * ratio ** 2 / (.6 * ratio ** 2 + Math.log1p(ratio));
+  return .88 * lobeRadius / horizon;
+}
+
+function model(mass: number, companionMass: number, horizon: number, outer: number, tilt: number, inclination: number, minor: boolean) {
+  const x = new Vector3(Math.cos(tilt), Math.sin(tilt), 0);
+  const y = new Vector3(-x.y * inclination, x.x * inclination, Math.sqrt(1 - inclination ** 2));
+  return { mass, companionMass, horizon, outer, x, y, normal: new Vector3().crossVectors(x, y), minor };
+}
+
+const primaryHorizon = .218;
+const secondaryHorizon = primaryHorizon * minorMass / majorMass;
+export const primaryDisk = model(majorMass, minorMass, primaryHorizon, 6.05, -.26, .75, false);
+export const secondaryDisk = model(minorMass, majorMass, secondaryHorizon, 7.1, .31, -.86, true);
 
 type DiskModel = typeof primaryDisk;
+interface GasProfile {
+  primary: DiskModel;
+  secondary: DiskModel;
+  layout: GasLayout;
+  tidal: boolean;
+}
 
-function createGasDisk(disk: DiskModel) {
+export const gasProfiles: Record<DiskStyle, GasProfile> = {
+  classic: {
+    primary: primaryDisk,
+    secondary: secondaryDisk,
+    layout: { angularCells: 192, radialCells: 48, particlesPerDisk: 5700 },
+    tidal: false,
+  },
+  tidal: {
+    primary: model(majorMass, minorMass, primaryHorizon, tidalOuter(majorMass, minorMass, primaryHorizon), -.26, .75, false),
+    secondary: model(minorMass, majorMass, secondaryHorizon, tidalOuter(minorMass, majorMass, secondaryHorizon), .31, .44, true),
+    layout: { angularCells: 128, radialCells: 32, particlesPerDisk: 5700 },
+    tidal: true,
+  },
+};
+
+function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPerDisk }: GasLayout, tidal: boolean) {
   const matter = new Float64Array(particlesPerDisk * 4);
   const density = new Float32Array(angularCells * radialCells);
   const thermal = new Float32Array(density.length);
+  const wave = new Float32Array(tidal ? radialCells * 2 : 0);
+  const cosTwice = new Float32Array(tidal ? angularCells : 0);
+  const sinTwice = new Float32Array(cosTwice.length);
+  for (let col = 0; col < cosTwice.length; col++) {
+    const angle = 2 * turn * col / angularCells;
+    cosTwice[col] = Math.cos(angle);
+    sinTwice[col] = Math.sin(angle);
+  }
   const pixels = new Uint8Array(density.length * 4);
   const texture = new DataTexture(pixels, angularCells, radialCells, RGBAFormat, UnsignedByteType);
   texture.wrapS = RepeatWrapping;
@@ -32,7 +74,7 @@ function createGasDisk(disk: DiskModel) {
   const inner = disk.horizon * 3;
   const outer = disk.horizon * disk.outer;
   const span = outer - inner;
-  const companionMass = disk.minor ? majorMass : minorMass;
+  const densityGain = tidal ? .60 * angularCells * radialCells / particlesPerDisk : .96;
   const census = { reinjected: 0, closest: inner, furthest: outer };
   let seed = disk.minor ? 45529 : 72043;
   let companionX = 0;
@@ -50,12 +92,12 @@ function createGasDisk(disk: DiskModel) {
 
   function supply(index: number, initial: boolean) {
     const radius = initial ? inner + span * (.048 + .93 * Math.sqrt(random())) : outer * (.942 + .050 * random());
-    const azimuth = initial ? random() * turn : Math.atan2(companionY, companionX) + (random() - .5) * 2.3;
+    const azimuth = initial || tidal ? random() * turn : Math.atan2(companionY, companionX) + (random() - .5) * 2.3;
     const cos = Math.cos(azimuth);
     const sin = Math.sin(azimuth);
     const circularSpeed = Math.sqrt(disk.mass * radius) / (radius - disk.horizon);
-    const speed = circularSpeed * (.965 + .061 * random());
-    const inward = (.012 + .017 * random()) * speed;
+    const speed = circularSpeed * (tidal ? .991 + .018 * random() : .965 + .061 * random());
+    const inward = (tidal ? .006 + .010 * random() : .012 + .017 * random()) * speed;
     matter[index] = radius * cos;
     matter[index + 1] = radius * sin;
     matter[index + 2] = -sin * speed - cos * inward;
@@ -68,7 +110,7 @@ function createGasDisk(disk: DiskModel) {
     const normalDistance = relativePosition.dot(disk.normal);
     companionNormalSquared = normalDistance ** 2;
     const distanceSquared = relativePosition.lengthSq();
-    const tideFactor = companionMass / (distanceSquared * Math.sqrt(distanceSquared));
+    const tideFactor = disk.companionMass / (distanceSquared * Math.sqrt(distanceSquared));
     ownTideX = companionX * tideFactor;
     ownTideY = companionY * tideFactor;
   }
@@ -81,7 +123,7 @@ function createGasDisk(disk: DiskModel) {
     const dx = companionX - x;
     const dy = companionY - y;
     const d2 = dx * dx + dy * dy + companionNormalSquared;
-    const tide = companionMass / (d2 * Math.sqrt(d2));
+    const tide = disk.companionMass / (d2 * Math.sqrt(d2));
     ax = x * gravity + dx * tide - ownTideX;
     ay = y * gravity + dy * tide - ownTideY;
   }
@@ -108,10 +150,18 @@ function createGasDisk(disk: DiskModel) {
       furthest = Math.max(furthest, radius);
       acceleration(x, y, radius);
 
-      // Thin disk drag removes angular momentum, carrying matter inward.
-      const damping = 1 - step * .063;
-      vx = (vx + ax * step * .5) * damping;
-      vy = (vy + ay * step * .5) * damping;
+      vx += ax * step * .5;
+      vy += ay * step * .5;
+      if (tidal) {
+        // Dampen radial oscillations and remove angular momentum on a slower timescale.
+        const radialCorrection = (.24 - .018) * step * (x * vx + y * vy) / (radius * radius);
+        vx = vx * (1 - .018 * step) - x * radialCorrection;
+        vy = vy * (1 - .018 * step) - y * radialCorrection;
+      } else {
+        const damping = 1 - step * .063;
+        vx *= damping;
+        vy *= damping;
+      }
       matter[i] = x;
       matter[i + 1] = y;
       matter[i + 2] = vx;
@@ -124,6 +174,23 @@ function createGasDisk(disk: DiskModel) {
   function deposit(index: number, mass: number, heat: number) {
     density[index] += mass;
     thermal[index] += heat * mass;
+  }
+
+  function measureDensityWave() {
+    // Isolate the two-lobed component of the simulated density in each annulus.
+    for (let row = 0; row < radialCells; row++) {
+      let mass = 0;
+      let cosine = 0;
+      let sine = 0;
+      for (let col = 0; col < angularCells; col++) {
+        const amount = density[row * angularCells + col];
+        mass += amount;
+        cosine += amount * cosTwice[col];
+        sine += amount * sinTwice[col];
+      }
+      wave[row * 2] = cosine / Math.max(3, mass);
+      wave[row * 2 + 1] = sine / Math.max(3, mass);
+    }
   }
 
   function updateTexture() {
@@ -142,9 +209,19 @@ function createGasDisk(disk: DiskModel) {
       const sy = radial - t;
       const next = (s + 1) % angularCells;
       const row = t * angularCells;
-      const velocitySquared = matter[i + 2] ** 2 + matter[i + 3] ** 2;
-      const radialVelocity = (x * matter[i + 2] + y * matter[i + 3]) / radius;
-      const heat = Math.min(1, .105 + (velocitySquared * .059 + radialVelocity ** 2 * .095) / (disk.mass / inner));
+      const vx = matter[i + 2];
+      const vy = matter[i + 3];
+      const radialVelocity = (x * vx + y * vy) / radius;
+      let heat: number;
+      if (tidal) {
+        const circularSpeed = Math.sqrt(disk.mass * radius) / (radius - disk.horizon);
+        const radialDeviation = radialVelocity / circularSpeed;
+        const azimuthalDeviation = (x * vy - y * vx) / (radius * circularSpeed) - 1;
+        // The radiance pass supplies steady viscous heating. Store excess motion here.
+        heat = Math.min(1, 30 * (radialDeviation ** 2 + azimuthalDeviation ** 2));
+      } else {
+        heat = Math.min(1, .105 + ((vx ** 2 + vy ** 2) * .059 + radialVelocity ** 2 * .095) / (disk.mass / inner));
+      }
       const areaWeight = inner / radius;
       deposit(row + s, (1 - sx) * (1 - sy) * areaWeight, heat);
       deposit(row + next, sx * (1 - sy) * areaWeight, heat);
@@ -152,9 +229,17 @@ function createGasDisk(disk: DiskModel) {
       deposit(row + angularCells + next, sx * sy * areaWeight, heat);
     }
 
+    if (tidal) measureDensityWave();
+
     // Mild diffusion in the emission reconstruction addresses sampling
     // gaps without drawing a separate ribbon or a background noise field.
     for (let row = 0; row < radialCells; row++) {
+      const innerRow = Math.max(0, row - 1);
+      const outerRow = Math.min(radialCells - 1, row + 1);
+      const smoothWave = (offset: number) => wave[row * 2 + offset] * .5
+        + (wave[innerRow * 2 + offset] + wave[outerRow * 2 + offset]) * .25;
+      const cosine = tidal ? smoothWave(0) : 0;
+      const sine = tidal ? smoothWave(1) : 0;
       for (let col = 0; col < angularCells; col++) {
         const index = row * angularCells + col;
         const left = row * angularCells + (col + angularCells - 1) % angularCells;
@@ -165,8 +250,12 @@ function createGasDisk(disk: DiskModel) {
           + (density[inside] + density[outside]) * .10;
         const temperature = thermal[index] * .38 + (thermal[left] + thermal[right]) * .21
           + (thermal[inside] + thermal[outside]) * .10;
-        pixels[index * 4] = Math.round((1 - Math.exp(-amount * .96)) * 255);
+        pixels[index * 4] = Math.round((1 - Math.exp(-amount * densityGain)) * 255);
         pixels[index * 4 + 1] = Math.round(Math.min(1, temperature / Math.max(.001, amount)) * 255);
+        if (tidal) {
+          const response = cosine * cosTwice[col] + sine * sinTwice[col];
+          pixels[index * 4 + 2] = Math.round(Math.min(1, Math.max(0, .5 + 3.0 * response)) * 255);
+        }
         pixels[index * 4 + 3] = 255;
       }
     }
@@ -179,12 +268,16 @@ function createGasDisk(disk: DiskModel) {
     for (let i = 0; i < matter.length; i += 4) supply(i, true);
   }
 
-  return { texture, census, setCompanion, advance, updateTexture, reset };
+  return {
+    texture, census, setCompanion, advance, updateTexture, reset,
+    snapshot: () => Float32Array.from(matter),
+  };
 }
 
-export function createGas() {
-  const major = createGasDisk(primaryDisk);
-  const minor = createGasDisk(secondaryDisk);
+export function createGas(style: DiskStyle = "classic", layout = gasProfiles[style].layout, startTick = 0) {
+  const profile = gasProfiles[style];
+  const major = createGasDisk(profile.primary, layout, profile.tidal);
+  const minor = createGasDisk(profile.secondary, layout, profile.tidal);
   const primaryPosition = new Vector3();
   const secondaryPosition = new Vector3();
   const separation = new Vector3();
@@ -209,18 +302,21 @@ export function createGas() {
     minor.updateTexture();
   }
 
-  function reset() {
-    setCompanions(-72 * simulationStep);
+  function reset(tick = 0) {
+    const warmStart = tick - (profile.tidal ? 144 : 72);
+    setCompanions(warmStart * simulationStep);
     major.reset();
     minor.reset();
-    for (let tick = -72; tick < 0; tick++) step(tick);
+    for (let warmTick = warmStart; warmTick < tick; warmTick++) step(warmTick);
     publish();
   }
 
-  reset();
+  reset(startTick);
   return {
+    layout, profile,
     textures: [major.texture, minor.texture] as const,
     census: [major.census, minor.census] as const,
+    snapshot: () => [major.snapshot(), minor.snapshot()] as const,
     step,
     publish,
     reset,

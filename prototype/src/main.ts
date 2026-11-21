@@ -19,6 +19,7 @@ const contactsToggle = element<HTMLButtonElement>("#contacts-toggle");
 const motion = element<HTMLButtonElement>("#motion");
 const motionLabel = element("#motion-label");
 const reset = element<HTMLButtonElement>("#reset");
+const diskStyle = element<HTMLSelectElement>("#disk-style");
 const hint = element("#flight-hint");
 const dialog = element<HTMLDialogElement>("#entry");
 const dialogClose = element<HTMLButtonElement>("#entry-close");
@@ -54,6 +55,7 @@ function setAvailability(next: boolean) {
   observatory.classList.toggle("is-interactive", next);
   motion.hidden = !next;
   reset.hidden = !next;
+  diskStyle.hidden = !next;
   hint.hidden = !next;
   if (!next && !dialog.open) showContacts(true);
 }
@@ -145,6 +147,9 @@ motion.addEventListener("click", () => {
   updateMotion();
 });
 reset.addEventListener("click", () => field?.reset());
+diskStyle.addEventListener("change", () => {
+  diskStyle.value = field?.setDiskStyle(diskStyle.value === "tidal" ? "tidal" : "classic") ?? "classic";
+});
 motionPreference.addEventListener("change", (event) => {
   paused = event.matches;
   updateMotion();
@@ -256,6 +261,7 @@ async function initialize() {
   try {
     const { createField } = await import("./field");
     field = createField(scene, { targets: targetsById, paused: paused || dialog.open, onAvailability: setAvailability });
+    diskStyle.value = "classic";
     setAvailability(true);
     highlightContact(null);
   } catch (error) {

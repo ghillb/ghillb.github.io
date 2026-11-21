@@ -1,18 +1,14 @@
 import {
-  Camera, LinearFilter, Matrix3, Matrix4, Mesh, NearestFilter, PlaneGeometry, Quaternion,
-  Scene, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  Camera, LinearFilter, Mesh, NearestFilter, PlaneGeometry, Quaternion,
+  Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget,
 } from "three";
-import type { DataTexture, Group, LineBasicMaterial, PerspectiveCamera, WebGLRenderer } from "three";
+import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import fragmentShader from "./accretion.frag?raw";
 import opticsShader from "./optics.frag?raw";
-import { primaryDisk, secondaryDisk } from "./gas";
+import { createGas, type DiskStyle } from "./gas";
 import { createDeflectionTable } from "./lensing";
 
-const observerRadius = 36;
-const lensSpan = 10.95;
-const lensSine = lensSpan / observerRadius * Math.sqrt(1 - 1 / observerRadius);
-const lensFrustum = Math.tan(Math.asin(lensSine));
-const lensLinearSpan = observerRadius * lensFrustum / Math.sqrt(1 - 1 / observerRadius);
+import { createOpticalView, lensFrustum, shouldResizeLens } from "./optical-view";
 
 const vertexShader = `
   varying vec2 vScreen;
@@ -22,7 +18,9 @@ const vertexShader = `
   }
 `;
 
-export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
+export function createBlackHole() {
+  let gas = createGas();
+  const { primary: primaryDisk, secondary: secondaryDisk } = gas.profile;
   const lensTarget = () => new WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     stencilBuffer: false,
@@ -30,6 +28,7 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
     magFilter: NearestFilter,
   });
   const deflection = createDeflectionTable();
+  const view = createOpticalView();
   const lensMap = lensTarget();
   const minorLensMap = lensTarget();
   const imageTarget = () => new WebGLRenderTarget(1, 1, {
@@ -42,29 +41,30 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
   const horizontal = imageTarget();
   const bloom = imageTarget();
   const uniforms = {
-    uObserver: { value: new Vector3() },
-    uViewToSystem: { value: new Matrix3() },
-    uFrustum: { value: new Vector2() },
+    uObserver: { value: view.observer },
+    uViewToSystem: { value: view.viewToSystem },
+    uFrustum: { value: view.frustum },
     uLensFrustum: { value: new Vector2(lensFrustum, lensFrustum) },
     uLensMap: { value: lensMap.texture },
     uMinorLensMap: { value: minorLensMap.texture },
-    uDiskX: { value: new Vector3() },
-    uDiskY: { value: new Vector3() },
+    uDiskX: { value: primaryDisk.x.clone() },
+    uDiskY: { value: primaryDisk.y.clone() },
     uMajorNormal: { value: primaryDisk.normal },
     uMinorNormal: { value: secondaryDisk.normal },
-    uMajorGas: { value: gas[0] },
-    uMinorGas: { value: gas[1] },
+    uMajorGas: { value: gas.textures[0] },
+    uMinorGas: { value: gas.textures[1] },
     uDiskOuter: { value: primaryDisk.outer },
     uMajorOuter: { value: primaryDisk.outer },
     uMinorOuter: { value: secondaryDisk.outer },
     uLensSize: { value: new Vector2(1, 1) },
     uDeflection: { value: deflection.texture },
     uDeflectionDomain: { value: deflection.domain },
-    uPrimaryLens: { value: new Vector4() },
-    uSecondaryLens: { value: new Vector4() },
-    uPrimary: { value: new Vector4() },
-    uSecondary: { value: new Vector4() },
+    uPrimaryLens: { value: view.primaryLens },
+    uSecondaryLens: { value: view.secondaryLens },
+    uPrimary: { value: view.primaryFrame },
+    uSecondary: { value: view.secondaryFrame },
     uSecondaryNear: { value: 0 },
+    uTidalDisk: { value: 0 },
   };
   const screen = new Scene();
   const screenCamera = new Camera();
@@ -87,12 +87,8 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
   quad.frustumCulled = false;
   screen.add(quad);
 
-  const inverse = new Quaternion();
   const lastOrientation = new Quaternion(0, 0, 0, 0);
-  const rotation = new Matrix4();
   const drawingBuffer = new Vector2();
-  const pointInView = new Vector3();
-  const projected = new Vector3();
   const previousPrimary = new Vector4();
   const previousSecondary = new Vector4();
   let lastTime = -1;
@@ -104,49 +100,46 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
     renderer.render(screen, screenCamera);
   }
 
-  function projectHole(hole: Vector3, radius: number, camera: PerspectiveCamera, system: Group, frame: Vector4, lens: Vector4) {
-    projected.copy(hole).applyMatrix4(system.matrixWorld);
-    pointInView.copy(projected).applyMatrix4(camera.matrixWorldInverse);
-    projected.project(camera);
-    const depth = -pointInView.z;
-    const size = lensLinearSpan * radius / depth;
-    lens.set(pointInView.x, pointInView.y, pointInView.z, radius);
-    frame.set(projected.x, projected.y, size * camera.projectionMatrix.elements[0], size * camera.projectionMatrix.elements[5]);
-    return depth;
+  function invalidate() {
+    lastOrientation.set(0, 0, 0, 0);
+    lastTime = -1;
   }
 
   return {
+    get gas() { return gas; },
+    setDiskStyle(style: DiskStyle, tick: number) {
+      const next = createGas(style, undefined, tick);
+      const previous = gas;
+      gas = next;
+      uniforms.uMajorNormal.value = next.profile.primary.normal;
+      uniforms.uMinorNormal.value = next.profile.secondary.normal;
+      uniforms.uMajorGas.value = next.textures[0];
+      uniforms.uMinorGas.value = next.textures[1];
+      uniforms.uMajorOuter.value = next.profile.primary.outer;
+      uniforms.uMinorOuter.value = next.profile.secondary.outer;
+      uniforms.uTidalDisk.value = Number(next.profile.tidal);
+      invalidate();
+      previous.dispose();
+    },
     render(
       renderer: WebGLRenderer, camera: PerspectiveCamera, system: Group,
       primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1,
     ) {
-      inverse.copy(system.quaternion).invert();
+      const { primary: primaryDisk, secondary: secondaryDisk } = gas.profile;
       renderer.getDrawingBufferSize(drawingBuffer);
-      camera.updateMatrixWorld();
+      view.update(camera, system, primary, secondary, primaryDisk.horizon, secondaryDisk.horizon);
+      uniforms.uSecondaryNear.value = view.secondaryNear ? 1 : 0;
 
-      const majorDepth = projectHole(primary, primaryDisk.horizon, camera, system, uniforms.uPrimary.value, uniforms.uPrimaryLens.value);
-      const minorDepth = projectHole(secondary, secondaryDisk.horizon, camera, system, uniforms.uSecondary.value, uniforms.uSecondaryLens.value);
-      uniforms.uSecondaryNear.value = minorDepth < majorDepth ? 1 : 0;
-      uniforms.uFrustum.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
-
-      // Each lens lookup uses a distant observer and its own disk plane.
-      // Translating and scaling their images does not require new geodesics.
-      const majorWidth = uniforms.uPrimary.value.z * drawingBuffer.x;
-      const minorWidth = uniforms.uSecondary.value.z * drawingBuffer.x;
-      const required = Math.max(majorWidth, minorWidth);
-      const mapWidth = moving ? 222 : Math.max(compact ? 490 : 650, Math.min(890, Math.ceil(required / 32) * 32));
-      const qualityChanged = moving ? lensMap.width !== mapWidth : lensMap.width < 490
-        || Math.abs(lensMap.width - mapWidth) >= 96;
-      const lensStale = qualityChanged || !lastOrientation.equals(inverse);
+      const mapWidth = view.lensSize(drawingBuffer.x, moving, compact);
+      const qualityChanged = shouldResizeLens(lensMap.width, mapWidth, moving);
+      const lensStale = qualityChanged || !lastOrientation.equals(view.orientation);
       if (lensStale) {
         if (qualityChanged) {
           lensMap.setSize(mapWidth, mapWidth);
           minorLensMap.setSize(mapWidth, mapWidth);
         }
-        lastOrientation.copy(inverse);
-        rotation.makeRotationFromQuaternion(inverse);
-        uniforms.uObserver.value.set(0, 0, observerRadius).applyQuaternion(inverse);
-        uniforms.uViewToSystem.value.setFromMatrix4(rotation);
+        lastOrientation.copy(view.orientation);
+        view.updateOrientation();
         uniforms.uLensSize.value.set(lensMap.width, lensMap.height);
         uniforms.uDiskX.value.copy(primaryDisk.x);
         uniforms.uDiskY.value.copy(primaryDisk.y);
@@ -198,11 +191,9 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
         );
       };
     },
-    invalidate() {
-      lastOrientation.set(0, 0, 0, 0);
-      lastTime = -1;
-    },
+    invalidate,
     dispose() {
+      gas.dispose();
       geometry.dispose();
       raycast.dispose();
       radiance.dispose();

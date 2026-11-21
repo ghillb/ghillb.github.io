@@ -7,7 +7,7 @@ import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
 import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
-import { createGas } from "./gas";
+import type { DiskStyle } from "./gas";
 import { createComet } from "./comet";
 
 interface FieldOptions {
@@ -64,8 +64,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const camera = new PerspectiveCamera(41, 1, 0.1, 92);
   const system = new Group();
   const compact = host.clientWidth < 680;
-  const gas = createGas();
-  const hole = createBlackHole(gas.textures);
+  const hole = createBlackHole();
   const simulation = createSimulation(contacts);
   const comet = createComet();
   system.add(comet.group);
@@ -131,6 +130,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   let previousFrame: number | null = null;
   let raf = 0;
   let paused = options.paused;
+  let diskStyle: DiskStyle = "classic";
+  host.dataset.diskStyle = diskStyle;
   let available = true;
   let narrow = 0;
   let width = 0;
@@ -237,7 +238,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       updateResolution(elapsed);
       remaining += Math.min(elapsed / 1000, .085) * .72;
       while (remaining >= simulationStep) {
-        gas.step(simulation.tick);
+        hole.gas.step(simulation.tick);
         comet.step(simulation.tick);
         simulation.step();
         remaining -= simulationStep;
@@ -245,7 +246,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     }
     const time = simulation.time;
     if (time >= nextGasImage) {
-      gas.publish();
+      hole.gas.publish();
       nextGasImage = time + .027;
     }
     if (time >= nextForecast) refreshPrediction();
@@ -299,11 +300,23 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     schedule();
   }
 
+  function setDiskStyle(next: DiskStyle) {
+    if (next === diskStyle || !available) return diskStyle;
+    hole.setDiskStyle(next, simulation.tick);
+    diskStyle = next;
+    host.dataset.diskStyle = next;
+    previousFrame = null;
+    nextGasImage = simulation.time;
+    schedule();
+    return diskStyle;
+  }
+
   function reset() {
     system.quaternion.identity();
     simulation.reset();
-    gas.reset();
+    hole.gas.reset();
     comet.reset();
+    hole.invalidate();
     nextGasImage = 0;
     remaining = 0;
     refreshPrediction();
@@ -399,10 +412,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) material.dispose();
     hole.dispose();
-    gas.dispose();
     renderer.dispose();
     renderer.domElement.remove();
   }
 
-  return { setPaused, reset, highlight, dispose };
+  return { setPaused, setDiskStyle, reset, highlight, dispose };
 }

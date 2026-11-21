@@ -1,11 +1,11 @@
 import { Vector3 } from "three";
 import type { OrbitalContact } from "./contacts";
 
-const separation = 3.75;
+export const binarySeparation = 3.75;
 const totalMass = 9.5;
 export const minorMass = totalMass * .37;
 export const majorMass = totalMass - minorMass;
-const binarySpeed = Math.sqrt(totalMass / separation ** 3);
+const binarySpeed = Math.sqrt(totalMass / binarySeparation ** 3);
 const initialBinaryPhase = .31;
 export const simulationStep = 1 / 120;
 export const binaryPeriod = Math.PI * 2 / binarySpeed;
@@ -17,8 +17,8 @@ export interface ParticleState {
 
 export function binaryAt(time: number, major: Vector3, minor: Vector3) {
   const phase = initialBinaryPhase + time * binarySpeed;
-  const x = separation * Math.cos(phase);
-  const along = separation * Math.sin(phase);
+  const x = binarySeparation * Math.cos(phase);
+  const along = binarySeparation * Math.sin(phase);
   const y = along * .62;
   const z = along * Math.sqrt(1 - .62 ** 2);
   major.set(x, y, z).multiplyScalar(-minorMass / totalMass);
