@@ -6,11 +6,13 @@ import type { DataTexture, Group, LineBasicMaterial, PerspectiveCamera, WebGLRen
 import fragmentShader from "./accretion.frag?raw";
 import opticsShader from "./optics.frag?raw";
 import { primaryDisk, secondaryDisk } from "./gas";
+import { createDeflectionTable } from "./lensing";
 
 const observerRadius = 36;
 const lensSpan = 10.95;
 const lensSine = lensSpan / observerRadius * Math.sqrt(1 - 1 / observerRadius);
 const lensFrustum = Math.tan(Math.asin(lensSine));
+const lensLinearSpan = observerRadius * lensFrustum / Math.sqrt(1 - 1 / observerRadius);
 
 const vertexShader = `
   varying vec2 vScreen;
@@ -27,6 +29,7 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
     minFilter: NearestFilter,
     magFilter: NearestFilter,
   });
+  const deflection = createDeflectionTable();
   const lensMap = lensTarget();
   const minorLensMap = lensTarget();
   const imageTarget = () => new WebGLRenderTarget(1, 1, {
@@ -55,6 +58,10 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
     uMajorOuter: { value: primaryDisk.outer },
     uMinorOuter: { value: secondaryDisk.outer },
     uLensSize: { value: new Vector2(1, 1) },
+    uDeflection: { value: deflection.texture },
+    uDeflectionDomain: { value: deflection.domain },
+    uPrimaryLens: { value: new Vector4() },
+    uSecondaryLens: { value: new Vector4() },
     uPrimary: { value: new Vector4() },
     uSecondary: { value: new Vector4() },
     uSecondaryNear: { value: 0 },
@@ -97,12 +104,13 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
     renderer.render(screen, screenCamera);
   }
 
-  function projectHole(hole: Vector3, radius: number, camera: PerspectiveCamera, system: Group, frame: Vector4) {
+  function projectHole(hole: Vector3, radius: number, camera: PerspectiveCamera, system: Group, frame: Vector4, lens: Vector4) {
     projected.copy(hole).applyMatrix4(system.matrixWorld);
     pointInView.copy(projected).applyMatrix4(camera.matrixWorldInverse);
     projected.project(camera);
     const depth = -pointInView.z;
-    const size = lensSpan * radius / depth;
+    const size = lensLinearSpan * radius / depth;
+    lens.set(pointInView.x, pointInView.y, pointInView.z, radius);
     frame.set(projected.x, projected.y, size * camera.projectionMatrix.elements[0], size * camera.projectionMatrix.elements[5]);
     return depth;
   }
@@ -116,8 +124,8 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
       renderer.getDrawingBufferSize(drawingBuffer);
       camera.updateMatrixWorld();
 
-      const majorDepth = projectHole(primary, primaryDisk.horizon, camera, system, uniforms.uPrimary.value);
-      const minorDepth = projectHole(secondary, secondaryDisk.horizon, camera, system, uniforms.uSecondary.value);
+      const majorDepth = projectHole(primary, primaryDisk.horizon, camera, system, uniforms.uPrimary.value, uniforms.uPrimaryLens.value);
+      const minorDepth = projectHole(secondary, secondaryDisk.horizon, camera, system, uniforms.uSecondary.value, uniforms.uSecondaryLens.value);
       uniforms.uSecondaryNear.value = minorDepth < majorDepth ? 1 : 0;
       uniforms.uFrustum.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
 
@@ -201,6 +209,7 @@ export function createBlackHole(gas: readonly [DataTexture, DataTexture]) {
       prefilter.dispose();
       blur.dispose();
       output.dispose();
+      deflection.texture.dispose();
       lensMap.dispose();
       minorLensMap.dispose();
       beauty.dispose();

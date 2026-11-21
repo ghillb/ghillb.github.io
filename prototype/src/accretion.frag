@@ -14,15 +14,19 @@ uniform sampler2D uMinorGas;
 uniform float uDiskOuter;
 uniform float uMajorOuter;
 uniform float uMinorOuter;
+uniform sampler2D uDeflection;
+uniform vec4 uDeflectionDomain;
 uniform vec4 uPrimary;
 uniform vec4 uSecondary;
+uniform vec4 uPrimaryLens;
+uniform vec4 uSecondaryLens;
 uniform float uSecondaryNear;
 varying vec2 vScreen;
 
 const float PI = 3.14159265359;
 const float OUTER_DISK = 8.8;
 const float INNER_DISK = 3.0;
-const float CRITICAL_IMPACT = 2.598076;
+const float CRITICAL_IMPACT = 2.598076211;
 
 float hash(vec2 point) {
   vec3 p = fract(vec3(point.xyx) * .1031);
@@ -30,20 +34,23 @@ float hash(vec2 point) {
   return fract((p.x + p.y) * p.z);
 }
 
-float valueNoise(vec2 p) {
+float valueNoise(vec2 p, float period) {
   vec2 cell = floor(p);
   vec2 f = fract(p);
   vec2 blend = f * f * (3.0 - 2.0 * f);
+  float x = mod(cell.x, period);
+  float next = mod(cell.x + 1.0, period);
   return mix(
-    mix(hash(cell), hash(cell + vec2(1, 0)), blend.x),
-    mix(hash(cell + vec2(0, 1)), hash(cell + vec2(1, 1)), blend.x),
+    mix(hash(vec2(x, cell.y)), hash(vec2(next, cell.y)), blend.x),
+    mix(hash(vec2(x, cell.y + 1.0)), hash(vec2(next, cell.y + 1.0)), blend.x),
     blend.y
   );
 }
 
-float starLayer(vec2 sky, float density, float threshold) {
-  vec2 p = sky * density;
+float starLayer(vec2 sky, float columns, float threshold) {
+  vec2 p = sky * vec2(columns, columns * .5);
   vec2 cell = floor(p);
+  cell.x = mod(cell.x, columns);
   float seed = hash(cell);
   if (seed < threshold) return 0.0;
   vec2 center = vec2(hash(cell + 17.3), hash(cell - 29.2)) * .68 + .16;
@@ -53,14 +60,20 @@ float starLayer(vec2 sky, float density, float threshold) {
 }
 
 vec3 distantSky(vec3 direction) {
-  vec2 sky = direction.xy / (1.12 + .54 * abs(direction.z));
-  float dust = valueNoise(sky * 16.0 + 7.0) * valueNoise(sky * 6.0 - 12.0);
-  float fine = starLayer(sky, 295.0, .918);
-  float large = starLayer(sky + .113, 138.0, .981);
-  vec3 blackSky = vec3(.0018, .00135, .00112);
-  return blackSky * (.63 + .76 * dust)
-    + fine * vec3(.075, .049, .029)
-    + large * vec3(.21, .161, .115);
+  // Each direction samples one fixed sky, including rays bent back toward
+  // the observer. Longitude wraps so a full orbit has no sky seam.
+  vec2 sky = vec2(atan(direction.x, -direction.z) / (2.0 * PI) + .5, direction.y * .5 + .5);
+  float dust = valueNoise(sky * vec2(80.0, 40.0) + 7.0, 80.0);
+  float clouds = valueNoise(sky * vec2(29.0, 15.0) - 12.0, 29.0);
+  float latitude = dot(direction, vec3(-.23, .958, .169));
+  float band = exp(-pow(latitude * 13.0, 2.0)) * (.24 + .76 * clouds);
+  float fine = starLayer(sky, 536.0, .908 - band * .065);
+  float large = starLayer(sky + .113, 274.0, .979);
+  vec3 blackSky = vec3(.0014, .0011, .00094);
+  return blackSky * (.72 + .54 * clouds)
+    + band * (.21 + .79 * dust * dust) * vec3(.0032, .0025, .0020)
+    + fine * vec3(.093, .082, .078) * (1.0 + band * .62)
+    + large * vec3(.26, .21, .17);
 }
 
 // Density and temperature come from the numerical gas tracers, in the
@@ -110,7 +123,7 @@ vec4 trace(vec3 ray) {
   float lapse = sqrt(1.0 - u);
   float impact = sine / (u * lapse);
 
-  if (radialComponent >= 0.0 || impact > OUTER_DISK + 2.15) return packLens(ray.xy * .5 + .5, 1.0);
+  if (radialComponent >= 0.0 || impact > OUTER_DISK + 2.15) return packLens(vec2(0.0), 1.0);
   if (impact < .025) return vec4(0.0);
 
   vec3 tangent = planar / sine;
@@ -142,11 +155,7 @@ vec4 trace(vec3 ray) {
     }
 
     if (nextU >= 1.0) return vec4(0.0);
-    if (nextU <= 0.0) {
-      float escapedAngle = mix(polarAngle, nextAngle, u / (u - nextU));
-      vec3 escaped = cos(escapedAngle) * radial + sin(escapedAngle) * tangent;
-      return packLens(escaped.xy * .5 + .5, 1.0);
-    }
+    if (nextU <= 0.0) return packLens(vec2(0.0), 1.0);
     slope = halfSlope + .5 * stepAngle * acceleration(nextU);
     u = nextU;
     polarAngle = nextAngle;
@@ -192,8 +201,8 @@ vec4 filteredRadiance(sampler2D lensMap, sampler2D gas, vec2 uv, float outer, fl
              mix(radianceAt(c, gas, outer, momentum), radianceAt(d, gas, outer, momentum), f.x), f.y);
 }
 
-vec4 observeHole(sampler2D lensMap, sampler2D gas, vec4 frame, vec3 normal, float outer) {
-  vec2 local = (vScreen - frame.xy) / frame.zw;
+vec4 observeHole(sampler2D lensMap, sampler2D gas, vec2 screen, vec4 frame, vec3 normal, float outer) {
+  vec2 local = (screen - frame.xy) / frame.zw;
   if (max(abs(local.x), abs(local.y)) > 1.0) return vec4(0.0);
   vec3 ray = normalize(uViewToSystem * vec3(local * uLensFrustum, -1.0));
   float inverseRadius = 1.0 / length(uObserver);
@@ -202,16 +211,52 @@ vec4 observeHole(sampler2D lensMap, sampler2D gas, vec4 frame, vec3 normal, floa
   return filteredRadiance(lensMap, gas, local * .5 + .5, outer, dot(angular, normal));
 }
 
-vec3 bentSky(sampler2D lensMap, vec4 frame, vec3 unbent) {
-  vec2 local = (vScreen - frame.xy) / frame.zw;
-  // Deflect the background only around this compact patch. The two
-  // spacetime solutions are independent, so no cross-lensing is applied.
-  if (length(local) > .54) return unbent;
-  vec3 hit = unpackLens(texture2D(lensMap, local * .5 + .5));
-  if (hit.z != 1.0) return unbent;
-  vec2 xy = hit.xy * 2.0 - 1.0;
-  vec3 direction = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
-  return mix(unbent, distantSky(direction), .50 * (1.0 - smoothstep(.32, .54, length(local))));
+float deflectionAt(float impact) {
+  float offset = max(impact - CRITICAL_IMPACT, uDeflectionDomain.x);
+  float unit = log(offset / uDeflectionDomain.x) / uDeflectionDomain.y;
+  if (unit > 1.0) {
+    float inverseImpact = 1.0 / impact;
+    return inverseImpact * (2.0 + inverseImpact * (15.0 * PI / 16.0 + inverseImpact * 16.0 / 3.0));
+  }
+  float texel = (.5 + unit * (uDeflectionDomain.w - 1.0)) / uDeflectionDomain.w;
+  vec2 angle = texture2D(uDeflection, vec2(texel, .5)).rg;
+  return dot(angle, vec2(65280.0, 255.0)) * (uDeflectionDomain.z / 65535.0);
+}
+
+bool deflect(inout vec3 ray, vec3 crossing, vec4 lens) {
+  vec3 offset = lens.xyz - crossing;
+  vec3 inward = offset - ray * dot(ray, offset);
+  float distance = length(inward);
+  float impact = distance / lens.w;
+  if (impact <= CRITICAL_IMPACT) return false;
+
+  float angle = deflectionAt(impact);
+  inward /= distance;
+  ray = ray * cos(angle) + inward * sin(angle);
+  return true;
+}
+
+struct BinaryRay {
+  vec3 skyDirection;
+  vec2 rearScreen;
+  bool reachesRear;
+  bool reachesSky;
+};
+
+BinaryRay traceBinary(vec3 direction, vec4 front, vec4 rear) {
+  vec3 crossing = direction * (front.z / direction.z);
+  if (!deflect(direction, crossing, front)) {
+    return BinaryRay(direction, vec2(0.0), false, false);
+  }
+  if (direction.z >= -.0001) {
+    return BinaryRay(direction, vec2(0.0), false, true);
+  }
+
+  // The first bend changes the impact point at the second lens plane.
+  crossing += direction * ((rear.z - crossing.z) / direction.z);
+  vec2 rearScreen = crossing.xy / (-rear.z * uFrustum);
+  bool escapes = deflect(direction, crossing, rear);
+  return BinaryRay(direction, rearScreen, true, escapes);
 }
 
 void main() {
@@ -219,21 +264,27 @@ void main() {
   vec3 ray = normalize(uViewToSystem * vec3(vScreen * uLensFrustum, -1.0));
   gl_FragColor = trace(ray);
 #else
-  vec3 ray = normalize(uViewToSystem * vec3(vScreen * uFrustum, -1.0));
-  vec3 sky = distantSky(ray);
+  vec3 ray = normalize(vec3(vScreen * uFrustum, -1.0));
+  vec4 frontLight;
+  vec4 rearLight = vec4(0.0);
+  BinaryRay path;
+
   if (uSecondaryNear > .5) {
-    sky = bentSky(uMinorLensMap, uSecondary, bentSky(uLensMap, uPrimary, sky));
+    path = traceBinary(ray, uSecondaryLens, uPrimaryLens);
+    frontLight = observeHole(uMinorLensMap, uMinorGas, vScreen, uSecondary, uMinorNormal, uMinorOuter);
+    if (path.reachesRear) {
+      rearLight = observeHole(uLensMap, uMajorGas, path.rearScreen, uPrimary, uMajorNormal, uMajorOuter);
+    }
   } else {
-    sky = bentSky(uLensMap, uPrimary, bentSky(uMinorLensMap, uSecondary, sky));
+    path = traceBinary(ray, uPrimaryLens, uSecondaryLens);
+    frontLight = observeHole(uLensMap, uMajorGas, vScreen, uPrimary, uMajorNormal, uMajorOuter);
+    if (path.reachesRear) {
+      rearLight = observeHole(uMinorLensMap, uMinorGas, path.rearScreen, uSecondary, uMinorNormal, uMinorOuter);
+    }
   }
-  vec4 primary = observeHole(uLensMap, uMajorGas, uPrimary, uMajorNormal, uMajorOuter);
-  vec4 secondary = observeHole(uMinorLensMap, uMinorGas, uSecondary, uMinorNormal, uMinorOuter);
-  vec3 radiance;
-  if (uSecondaryNear > .5) {
-    radiance = secondary.rgb + (1.0 - secondary.a) * (primary.rgb + (1.0 - primary.a) * sky);
-  } else {
-    radiance = primary.rgb + (1.0 - primary.a) * (secondary.rgb + (1.0 - secondary.a) * sky);
-  }
+
+  vec3 sky = path.reachesSky ? distantSky(uViewToSystem * path.skyDirection) : vec3(0.0);
+  vec3 radiance = frontLight.rgb + (1.0 - frontLight.a) * (rearLight.rgb + (1.0 - rearLight.a) * sky);
   // Square-root encoding retains dark values on portable RGBA8 targets.
   gl_FragColor = vec4(sqrt(clamp(radiance * .125, 0.0, 1.0)), 1.0);
 #endif
