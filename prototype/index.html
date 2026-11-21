@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="Explore Gero Hillebrandt’s writing and open-source projects in an interactive archive orbiting a binary black hole.">
+    <meta name="description" content="Discover Gero Hillebrandt’s writing, GitHub, and LinkedIn in an interactive map orbiting a binary black hole.">
     <title>Gero Hillebrandt — Orbit Archive</title>
     <link rel="icon" type="image/png" href="/src/favicon.png">
   </head>
@@ -26,15 +26,14 @@
         <div class="flight-controls" aria-label="View controls">
           <button type="button" id="motion" class="hud-button" hidden><span class="pause-icon" aria-hidden="true"></span><span id="motion-label">Pause</span></button>
           <button type="button" id="reset" class="hud-button" hidden>Reset view</button>
-          <button type="button" id="index-toggle" class="hud-button" aria-expanded="false" aria-controls="archive-index">Index</button>
+          <button type="button" id="contacts-toggle" class="hud-button" aria-expanded="false" aria-controls="contacts-list">Contacts</button>
         </div>
       </header>
 
-      <div id="targets" class="targets" role="group" aria-label="Orbiting projects and posts"></div>
+      <div id="targets" class="targets" role="group" aria-label="Orbiting contacts"></div>
 
-      <nav id="archive-index" class="archive-index" aria-label="Orbit index" hidden>
-        <h2>Orbit index</h2>
-        <ul id="index-list"></ul>
+      <nav id="contacts-list" class="contacts-list" aria-label="Contacts" hidden>
+        <ul id="contact-links"></ul>
       </nav>
 
       <p id="flight-hint" class="flight-hint" hidden>
@@ -49,14 +48,20 @@
 
     <dialog id="entry" class="entry" aria-labelledby="entry-title">
       <header class="entry-header">
-        <span class="entry-kind" id="entry-kind"></span>
-        <button type="button" id="entry-close" class="hud-button" autofocus>Close <kbd>Esc</kbd></button>
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          <ol role="list">
+            <li><a href="#" id="orbit-crumb">Orbit</a></li>
+            <li><a href="#archive" id="archive-crumb" hidden>The Archive</a><span id="archive-current">The Archive</span></li>
+            <li id="post-crumb" aria-current="page" hidden></li>
+          </ol>
+        </nav>
+        <button type="button" id="entry-close" class="hud-button"><span id="entry-close-label">Close</span> <kbd>Esc</kbd></button>
       </header>
       <div class="entry-scroll" id="entry-scroll">
         <p class="entry-date" id="entry-date"></p>
-        <h2 id="entry-title"></h2>
+        <h2 id="entry-title" tabindex="-1" autofocus></h2>
+        <ul id="archive-posts" class="archive-posts" aria-label="Blog posts"></ul>
         <div class="entry-text" id="entry-text"></div>
-        <a class="entry-link" id="entry-link" hidden></a>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import type { OrbitEntry } from "./archive";
+import type { OrbitalContact } from "./contacts";
 
 const separation = 3.75;
 const totalMass = 9.5;
@@ -33,7 +33,7 @@ function accelerationAt(point: Vector3, major: Vector3, minor: Vector3, force: V
   return force.addScaledVector(direction, minorMass / (minorDistance * Math.sqrt(minorDistance)));
 }
 
-function startingState(entry: OrbitEntry): ParticleState {
+function startingState(entry: OrbitalContact): ParticleState {
   const { phase, radius, inclination } = entry;
   const transverse = Math.sqrt(1 - inclination ** 2);
   const speed = Math.sqrt(totalMass / radius);
@@ -89,7 +89,7 @@ export function sampleOrbit(state: ParticleState, time: number, radius: number, 
   return points;
 }
 
-export function createSimulation(entries: readonly OrbitEntry[]) {
+export function createSimulation(entries: readonly OrbitalContact[]) {
   const particles = entries.map(startingState);
   const major = new Vector3();
   const minor = new Vector3();

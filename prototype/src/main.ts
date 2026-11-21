@@ -1,6 +1,7 @@
 import "@fontsource-variable/space-grotesk";
 import "./style.css";
-import { archive, type OrbitEntry } from "./archive";
+import { posts, type ArchivePost } from "./archive";
+import { contacts, type OrbitalContact } from "./contacts";
 import type { createField } from "./field";
 
 function element<T extends HTMLElement>(selector: string) {
@@ -12,33 +13,40 @@ function element<T extends HTMLElement>(selector: string) {
 const observatory = element(".observatory");
 const scene = element("#scene");
 const targets = element("#targets");
-const index = element("#archive-index");
-const indexList = element("#index-list");
-const indexToggle = element<HTMLButtonElement>("#index-toggle");
+const contactsList = element("#contacts-list");
+const contactLinks = element("#contact-links");
+const contactsToggle = element<HTMLButtonElement>("#contacts-toggle");
 const motion = element<HTMLButtonElement>("#motion");
 const motionLabel = element("#motion-label");
 const reset = element<HTMLButtonElement>("#reset");
 const hint = element("#flight-hint");
 const dialog = element<HTMLDialogElement>("#entry");
 const dialogClose = element<HTMLButtonElement>("#entry-close");
-const kind = element("#entry-kind");
+const closeLabel = element("#entry-close-label");
+const orbitCrumb = element<HTMLAnchorElement>("#orbit-crumb");
+const archiveCrumb = element<HTMLAnchorElement>("#archive-crumb");
+const archiveCurrent = element("#archive-current");
+const postCrumb = element("#post-crumb");
 const date = element("#entry-date");
 const title = element("#entry-title");
 const text = element("#entry-text");
 const scroller = element("#entry-scroll");
-const sourceLink = element<HTMLAnchorElement>("#entry-link");
+const archivePosts = element("#archive-posts");
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-const targetButtons = new Map<string, HTMLButtonElement>();
+const targetsById = new Map<string, HTMLAnchorElement>();
+const postLinks = new Map<string, HTMLAnchorElement>();
+const homeTitle = document.title;
+const homeUrl = location.pathname + location.search;
+orbitCrumb.href = homeUrl;
 let field: ReturnType<typeof createField> | undefined;
 let paused = motionPreference.matches;
 let available = false;
-let generation = 0;
-let renderedId: string | undefined;
-let opener: HTMLButtonElement | undefined;
+let currentRoute = "";
+let opener: HTMLElement | undefined;
 
-function showIndex(open: boolean) {
-  index.hidden = !open;
-  indexToggle.setAttribute("aria-expanded", String(open));
+function showContacts(open: boolean) {
+  contactsList.hidden = !open;
+  contactsToggle.setAttribute("aria-expanded", String(open));
 }
 
 function setAvailability(next: boolean) {
@@ -47,7 +55,7 @@ function setAvailability(next: boolean) {
   motion.hidden = !next;
   reset.hidden = !next;
   hint.hidden = !next;
-  if (!next) showIndex(true);
+  if (!next && !dialog.open) showContacts(true);
 }
 
 function updateMotion() {
@@ -57,57 +65,78 @@ function updateMotion() {
   field?.setPaused(paused || dialog.open);
 }
 
-function addTarget(entry: OrbitEntry) {
-  const target = document.createElement("button");
-  target.type = "button";
+function activate(link: HTMLAnchorElement, action: () => void) {
+  link.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    action();
+  });
+}
+
+function addContact(contact: OrbitalContact) {
+  const target = document.createElement("a");
   target.className = "target";
-  target.setAttribute("aria-label", `Open ${entry.name} ${entry.kind.toLowerCase()}`);
-  target.setAttribute("aria-haspopup", "dialog");
   target.hidden = true;
   const label = document.createElement("span");
   label.className = "target-label";
-  label.textContent = entry.name;
+  label.textContent = contact.name;
   target.append(label);
-  targetButtons.set(entry.id, target);
+  targetsById.set(contact.id, target);
   targets.append(target);
 
   const listItem = document.createElement("li");
-  const item = document.createElement("button");
-  item.type = "button";
-  item.setAttribute("aria-haspopup", "dialog");
+  const item = document.createElement("a");
   const dot = document.createElement("span");
   dot.className = "index-dot";
   dot.setAttribute("aria-hidden", "true");
   const name = document.createElement("span");
-  name.textContent = entry.name;
-  const type = document.createElement("small");
-  type.textContent = entry.kind;
-  item.append(dot, name, type);
+  name.textContent = contact.name;
+  item.append(dot, name);
   listItem.append(item);
-  indexList.append(listItem);
+  contactLinks.append(listItem);
 
-  for (const button of [target, item]) {
-    button.addEventListener("click", () => {
-      opener = button === item ? indexToggle : target;
-      showIndex(false);
-      const state = { ...history.state, orbitEntry: entry.id };
-      if (history.state?.orbitEntry && history.state.orbitEntry === location.hash.slice(1)) {
-        history.replaceState(state, "", `#${entry.id}`);
-      } else {
-        history.pushState(state, "", `#${entry.id}`);
-      }
-      void syncEntry();
-    });
-    button.addEventListener("pointerenter", () => field?.highlight(entry.id));
-    button.addEventListener("pointerleave", () => field?.highlight(null));
-    button.addEventListener("focus", () => field?.highlight(entry.id));
-    button.addEventListener("blur", () => field?.highlight(null));
+  for (const link of [target, item]) {
+    link.href = contact.href;
+    if (contact.id === "archive") {
+      link.setAttribute("aria-haspopup", "dialog");
+      activate(link, () => {
+        opener = link === item ? contactsToggle : target;
+        openRoute(contact.id);
+      });
+    } else {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.setAttribute("aria-label", `${contact.name} (opens in a new tab)`);
+    }
+    link.addEventListener("pointerenter", () => highlightContact(contact.id));
+    link.addEventListener("pointerleave", () => highlightContact(null));
+    link.addEventListener("focus", () => highlightContact(contact.id));
+    link.addEventListener("blur", () => highlightContact(null));
   }
 }
 
-for (const entry of archive) addTarget(entry);
+function highlightContact(id: string | null) {
+  field?.highlight(dialog.open ? "archive" : id);
+}
 
-indexToggle.addEventListener("click", () => showIndex(index.hidden));
+for (const contact of contacts) addContact(contact);
+for (const post of posts) {
+  const row = document.createElement("li");
+  const link = document.createElement("a");
+  const name = document.createElement("span");
+  const published = document.createElement("span");
+  name.textContent = post.title;
+  published.className = "entry-date";
+  published.textContent = post.date;
+  link.href = `#${post.id}`;
+  link.append(name, published);
+  row.append(link);
+  archivePosts.append(row);
+  postLinks.set(post.id, link);
+  activate(link, () => openRoute(post.id));
+}
+
+contactsToggle.addEventListener("click", () => showContacts(contactsList.hidden));
 motion.addEventListener("click", () => {
   paused = !paused;
   updateMotion();
@@ -118,17 +147,49 @@ motionPreference.addEventListener("change", (event) => {
   updateMotion();
 });
 
-async function syncEntry() {
-  const key = location.hash.slice(1);
-  const entry = archive.find(({ id }) => id === key);
-  const call = ++generation;
+function knownHistoryDepth() {
+  const state = history.state?.orbit;
+  return state?.route === currentRoute ? Number(state.depth) || 0 : 0;
+}
 
-  if (!entry) {
-    renderedId = undefined;
+function openRoute(route: string) {
+  history.pushState({ ...history.state, orbit: { route, depth: knownHistoryDepth() + 1 } }, "", `#${route}`);
+  routeChanged();
+}
+
+function showParent(parent: "orbit" | "archive") {
+  const steps = parent === "orbit" && currentRoute !== "archive" ? 2 : 1;
+  if (knownHistoryDepth() >= steps) {
+    history.go(-steps);
+  } else {
+    const url = parent === "archive" ? "#archive" : homeUrl;
+    history.replaceState({ ...history.state, orbit: null }, "", url);
+    routeChanged();
+  }
+}
+
+async function showPost(post: ArchivePost) {
+  const [{ marked }, { default: DOMPurify }] = await Promise.all([import("marked"), import("dompurify")]);
+  if (post.id !== currentRoute) return;
+  text.replaceChildren(DOMPurify.sanitize(marked.parse(post.body, { async: false, gfm: true }), {
+    RETURN_DOM_FRAGMENT: true,
+  }));
+}
+
+function routeChanged() {
+  const hash = location.hash.slice(1);
+  const post = posts.find(({ id }) => id === hash);
+  const route = post ? post.id : hash === "archive" ? "archive" : "orbit";
+  if (currentRoute === route) return;
+  const previous = currentRoute;
+  currentRoute = route;
+
+  if (route === "orbit") {
+    document.title = homeTitle;
     if (dialog.open) {
       dialog.close();
-      if (!available) showIndex(true);
-      const focus = available && opener && !opener.hidden ? opener : indexToggle;
+      if (!available) showContacts(true);
+      const focus = available && opener && !opener.hidden ? opener : contactsToggle;
       focus.focus();
     }
     opener = undefined;
@@ -137,72 +198,63 @@ async function syncEntry() {
     return;
   }
 
-  if (entry.id === renderedId && dialog.open) return;
-  const [{ marked }, { default: DOMPurify }] = await Promise.all([import("marked"), import("dompurify")]);
-  if (call !== generation) return;
-
-  renderedId = entry.id;
-  kind.textContent = entry.kind;
-  date.textContent = entry.date ?? "";
-  date.hidden = !entry.date;
-  title.textContent = entry.title;
-  text.replaceChildren(DOMPurify.sanitize(marked.parse(entry.body, { async: false, gfm: true }), {
-    RETURN_DOM_FRAGMENT: true,
-  }));
-  sourceLink.hidden = !entry.source;
-  if (entry.source) {
-    sourceLink.href = entry.source;
-    sourceLink.textContent = "View source on GitHub";
-  } else {
-    sourceLink.removeAttribute("href");
+  archiveCrumb.hidden = !post;
+  archiveCurrent.hidden = !!post;
+  archiveCurrent.setAttribute("aria-current", post ? "false" : "page");
+  postCrumb.hidden = !post;
+  postCrumb.textContent = post?.name ?? "";
+  closeLabel.textContent = post ? "Back" : "Close";
+  date.textContent = post?.date ?? "";
+  date.hidden = !post;
+  title.textContent = post?.title ?? "The Archive";
+  archivePosts.hidden = !!post;
+  text.hidden = !post;
+  text.replaceChildren();
+  if (post) {
+    void showPost(post).catch(() => {
+      if (post.id === currentRoute) text.textContent = "This post could not load. Refresh to try again.";
+    });
   }
-
-  showIndex(false);
+  showContacts(false);
   if (!dialog.open) dialog.showModal();
   scroller.scrollTop = 0;
-  document.title = `${entry.name} — Gero Hillebrandt`;
+  const focus = post ? title : postLinks.get(previous) ?? title;
+  focus.focus({ preventScroll: true });
+  document.title = `${post?.name ?? "The Archive"} — Gero Hillebrandt`;
   updateMotion();
-  field?.highlight(entry.id);
+  highlightContact(null);
 }
 
-function closeEntry() {
-  if (history.state?.orbitEntry === location.hash.slice(1)) {
-    history.back();
-  } else {
-    history.replaceState(history.state, "", location.pathname + location.search);
-    void routeChanged();
-  }
+function backOneLevel() {
+  showParent(currentRoute === "archive" ? "orbit" : "archive");
 }
 
-function routeChanged() {
-  if (!location.hash) document.title = "Gero Hillebrandt — Orbit Archive";
-  return syncEntry();
-}
-
-dialogClose.addEventListener("click", closeEntry);
-dialog.addEventListener("cancel", (event) => { event.preventDefault(); closeEntry(); });
+activate(orbitCrumb, () => showParent("orbit"));
+activate(archiveCrumb, () => showParent("archive"));
+dialogClose.addEventListener("click", backOneLevel);
+dialog.addEventListener("cancel", (event) => { event.preventDefault(); backOneLevel(); });
 dialog.addEventListener("click", (event) => {
   if (event.target !== dialog) return;
   const bounds = dialog.getBoundingClientRect();
   if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
-    closeEntry();
+    backOneLevel();
   }
 });
-window.addEventListener("popstate", () => { void routeChanged(); });
-window.addEventListener("hashchange", () => { void routeChanged(); });
+window.addEventListener("popstate", routeChanged);
+window.addEventListener("hashchange", routeChanged);
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !dialog.open && !index.hidden) {
-    showIndex(false);
-    indexToggle.focus();
+  if (event.key === "Escape" && !dialog.open && !contactsList.hidden) {
+    showContacts(false);
+    contactsToggle.focus();
   }
 });
 
 async function initialize() {
   try {
     const { createField } = await import("./field");
-    field = createField(scene, { targets: targetButtons, paused: paused || dialog.open, onAvailability: setAvailability });
+    field = createField(scene, { targets: targetsById, paused: paused || dialog.open, onAvailability: setAvailability });
     setAvailability(true);
-    if (renderedId) field.highlight(renderedId);
+    highlightContact(null);
   } catch (error) {
     setAvailability(false);
     if (import.meta.env.DEV) console.warn("The orbit could not start.", error);
@@ -211,7 +263,7 @@ async function initialize() {
 }
 
 updateMotion();
-void routeChanged();
+routeChanged();
 void initialize();
 
 if (import.meta.hot) import.meta.hot.dispose(() => field?.dispose());

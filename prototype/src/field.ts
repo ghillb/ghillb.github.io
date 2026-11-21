@@ -3,14 +3,14 @@ import {
   Line, LineSegments, Material, MathUtils, Mesh, PerspectiveCamera, Points, PointsMaterial,
   Quaternion, Scene, Vector3, WebGLRenderer,
 } from "three";
-import { archive, hologramColor } from "./archive";
+import { contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
 import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
 import { createGas } from "./gas";
 
 interface FieldOptions {
-  targets: Map<string, HTMLButtonElement>;
+  targets: Map<string, HTMLAnchorElement>;
   paused: boolean;
   onAvailability: (available: boolean) => void;
 }
@@ -65,7 +65,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const compact = host.clientWidth < 680;
   const gas = createGas();
   const hole = createBlackHole(gas.textures);
-  const simulation = createSimulation(archive);
+  const simulation = createSimulation(contacts);
   scene.add(system);
 
   const trailColors = new Float32Array(trailSize * 3);
@@ -79,7 +79,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   });
   const stepsMaterial = new LineBasicMaterial({ color: hologramColor, opacity: 0.15, transparent: true, depthWrite: false });
   hole.fadeGuide(stepsMaterial);
-  const bodies = archive.map((entry, index) => {
+  const bodies = contacts.map((entry, index) => {
     const { group: satellite, scan } = createSatellite(entry);
     const orbit = new Line(
       new BufferGeometry(),
@@ -99,7 +99,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       particle: simulation.particles[index],
       path: [] as Vector3[],
       history: [] as Vector3[],
-      button: options.targets.get(entry.id),
+      target: options.targets.get(entry.id),
     };
   });
   host.append(renderer.domElement);
@@ -199,26 +199,26 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function positionTargets() {
     const placed: LabelBounds[] = [];
-    for (const { button, satellite, entry } of bodies) {
-      if (!button) continue;
+    for (const { target, satellite, entry } of bodies) {
+      if (!target) continue;
       satellite.getWorldPosition(projected);
       cameraPoint.copy(projected).applyMatrix4(camera.matrixWorldInverse);
-      const diameter = 2 * entry.size * (entry.shape === "ringed" ? 1.85 : entry.shape === "station" ? 1.4 : 1.10);
+      const diameter = 2 * entry.size * 1.25;
       const visibleSize = Math.round(diameter * height * camera.projectionMatrix.elements[5] / (-2 * cameraPoint.z));
       const hitSize = Math.max(46, visibleSize + 7);
       projected.project(camera);
       const x = (1 + projected.x) * 0.5 * width;
       const y = (1 - projected.y) * 0.5 * height;
-      button.hidden = x < 13 || x > width - 13 || y < 44 || y > height - 34;
-      button.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-      button.style.setProperty("--target-size", `${hitSize}px`);
-      button.style.setProperty("--locator-inset", `${Math.max(0, (hitSize - visibleSize - 8) / 2)}px`);
-      if (!button.hidden) {
+      target.hidden = x < 13 || x > width - 13 || y < 44 || y > height - 34;
+      target.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      target.style.setProperty("--target-size", `${hitSize}px`);
+      target.style.setProperty("--locator-inset", `${Math.max(0, (hitSize - visibleSize - 8) / 2)}px`);
+      if (!target.hidden) {
         const label = placeLabel(x, y, hitSize, entry.name, width, height, placed);
-        button.dataset.side = label.side;
-        button.style.setProperty("--label-shift", `${label.shift}px`);
-        button.style.setProperty("--leader-length", `${Math.hypot(8, label.shift)}px`);
-        button.style.setProperty("--leader-angle", `${Math.atan2(label.shift, 8)}rad`);
+        target.dataset.side = label.side;
+        target.style.setProperty("--label-shift", `${label.shift}px`);
+        target.style.setProperty("--leader-length", `${Math.hypot(8, label.shift)}px`);
+        target.style.setProperty("--leader-angle", `${Math.atan2(label.shift, 8)}rad`);
       }
     }
   }
