@@ -1,7 +1,7 @@
 import "@fontsource-variable/space-grotesk";
 import "./style.css";
 import { posts, type ArchivePost } from "./archive";
-import { contacts, type OrbitalContact } from "./contacts";
+import { cometContact, contacts, type Contact } from "./contacts";
 import type { createField } from "./field";
 
 function element<T extends HTMLElement>(selector: string) {
@@ -73,7 +73,7 @@ function activate(link: HTMLAnchorElement, action: () => void) {
   });
 }
 
-function addContact(contact: OrbitalContact) {
+function addContact(contact: Contact) {
   const target = document.createElement("a");
   target.className = "target";
   target.hidden = true;
@@ -103,6 +103,8 @@ function addContact(contact: OrbitalContact) {
         opener = link === item ? contactsToggle : target;
         openRoute(contact.id);
       });
+    } else if (contact.id === cometContact.id) {
+      link.setAttribute("aria-label", "Contact by email");
     } else {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -120,6 +122,7 @@ function highlightContact(id: string | null) {
 }
 
 for (const contact of contacts) addContact(contact);
+addContact(cometContact);
 for (const post of posts) {
   const row = document.createElement("li");
   const link = document.createElement("a");

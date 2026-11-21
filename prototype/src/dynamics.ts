@@ -8,6 +8,7 @@ export const majorMass = totalMass - minorMass;
 const binarySpeed = Math.sqrt(totalMass / separation ** 3);
 const initialBinaryPhase = .31;
 export const simulationStep = 1 / 120;
+export const binaryPeriod = Math.PI * 2 / binarySpeed;
 
 export interface ParticleState {
   position: Vector3;
@@ -43,7 +44,7 @@ function startingState(entry: OrbitalContact): ParticleState {
   };
 }
 
-function createIntegrator() {
+export function createGravityStep() {
   const major = new Vector3();
   const minor = new Vector3();
   const nextMajor = new Vector3();
@@ -51,28 +52,26 @@ function createIntegrator() {
   const force = new Vector3();
   const direction = new Vector3();
 
-  // Velocity Verlet with the binary's positions evaluated at both ends of the step.
-  return (particles: readonly ParticleState[], time: number, step: number) => {
-    binaryAt(time, major, minor);
-    binaryAt(time + step, nextMajor, nextMinor);
-    for (const { position, velocity } of particles) {
+  let step = 0;
+  // Velocity Verlet with the same moving centres for every tracer in this step.
+  return {
+    prepare(time: number, interval: number) {
+      step = interval;
+      binaryAt(time, major, minor);
+      binaryAt(time + step, nextMajor, nextMinor);
+    },
+    advance({ position, velocity }: ParticleState) {
       velocity.addScaledVector(accelerationAt(position, major, minor, force, direction), step * .5);
       position.addScaledVector(velocity, step);
       velocity.addScaledVector(accelerationAt(position, nextMajor, nextMinor, force, direction), step * .5);
-    }
+    },
   };
 }
 
-const advanceSystem = createIntegrator();
-const advancePrediction = createIntegrator();
-
-function cloneState({ position, velocity }: ParticleState) {
-  return { position: position.clone(), velocity: velocity.clone() };
-}
+const prediction = createGravityStep();
 
 export function sampleOrbit(state: ParticleState, time: number, radius: number, count: number, past = false) {
-  const copy = cloneState(state);
-  const particles = [copy];
+  const copy = { position: state.position.clone(), velocity: state.velocity.clone() };
   const orbitalPeriod = (2 * Math.PI) * Math.sqrt(radius ** 3 / totalMass);
   const sampleStep = past ? -.19 : orbitalPeriod / (count - 1);
   const substeps = Math.ceil(Math.abs(sampleStep) / .08);
@@ -81,7 +80,8 @@ export function sampleOrbit(state: ParticleState, time: number, radius: number, 
 
   for (let index = 1; index < count; index++) {
     for (let substep = 0; substep < substeps; substep++) {
-      advancePrediction(particles, time, step);
+      prediction.prepare(time, step);
+      prediction.advance(copy);
       time += step;
     }
     points.push(copy.position.clone());
@@ -93,27 +93,30 @@ export function createSimulation(entries: readonly OrbitalContact[]) {
   const particles = entries.map(startingState);
   const major = new Vector3();
   const minor = new Vector3();
-  let time = 0;
+  const gravity = createGravityStep();
+  let tick = 0;
 
   function reset() {
-    time = 0;
+    tick = 0;
     for (const [index, entry] of entries.entries()) {
       const state = startingState(entry);
       particles[index].position.copy(state.position);
       particles[index].velocity.copy(state.velocity);
     }
-    binaryAt(time, major, minor);
+    binaryAt(0, major, minor);
   }
   reset();
 
   return {
     particles, major, minor,
-    get time() { return time; },
+    get tick() { return tick; },
+    get time() { return tick * simulationStep; },
     reset,
     step() {
-      advanceSystem(particles, time, simulationStep);
-      time += simulationStep;
-      binaryAt(time, major, minor);
+      gravity.prepare(tick * simulationStep, simulationStep);
+      for (const particle of particles) gravity.advance(particle);
+      tick++;
+      binaryAt(tick * simulationStep, major, minor);
     },
   };
 }

@@ -3,11 +3,12 @@ import {
   Line, LineSegments, Material, MathUtils, Mesh, PerspectiveCamera, Points, PointsMaterial,
   Quaternion, Scene, Vector3, WebGLRenderer,
 } from "three";
-import { contacts, hologramColor } from "./contacts";
+import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
 import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
 import { createGas } from "./gas";
+import { createComet } from "./comet";
 
 interface FieldOptions {
   targets: Map<string, HTMLAnchorElement>;
@@ -26,11 +27,11 @@ interface LabelBounds {
   bottom: number;
 }
 
-function placeLabel(x: number, y: number, hitSize: number, name: string, width: number, height: number, placed: LabelBounds[]) {
+function placeLabel(x: number, y: number, hitSize: number, name: string, width: number, height: number, placed: LabelBounds[], preferredShift: number) {
   const labelWidth = name.length * (width <= 680 ? 7.1 : 7.8) + 29;
   const outward = x < width / 2 ? "left" : "right";
   const other = outward === "left" ? "right" : "left";
-  const offsets = [0, -20, 20, -34, 34];
+  const offsets = [preferredShift, preferredShift - 20, preferredShift + 20, preferredShift - 34, preferredShift + 34];
   let best = { side: outward, shift: 0, score: Infinity, bounds: { left: 0, right: 0, top: 0, bottom: 0 } };
 
   for (const side of [outward, other]) {
@@ -46,7 +47,7 @@ function placeLabel(x: number, y: number, hitSize: number, name: string, width: 
       const collision = placed.some((label) => label.left < bounds.right + 6 && label.right > left - 6
         && label.top < bounds.bottom + 4 && label.bottom > bounds.top - 4);
       const score = viewportOverlap * 9 + contentOverlap * 44 + (collision ? 36 : 0)
-        + Math.abs(shift) * .4 + (side === outward ? 0 : 3);
+        + Math.abs(shift - preferredShift) * .4 + (side === outward ? 0 : 3);
       if (score < best.score) best = { side, shift, score, bounds };
     }
   }
@@ -66,6 +67,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const gas = createGas();
   const hole = createBlackHole(gas.textures);
   const simulation = createSimulation(contacts);
+  const comet = createComet();
+  system.add(comet.group);
   scene.add(system);
 
   const trailColors = new Float32Array(trailSize * 3);
@@ -102,6 +105,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       target: options.targets.get(entry.id),
     };
   });
+  const projectedContacts = [...bodies, {
+    entry: cometContact, satellite: comet.nucleus, target: options.targets.get(cometContact.id),
+  }];
   host.append(renderer.domElement);
 
   const dragAxis = new Vector3();
@@ -199,7 +205,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function positionTargets() {
     const placed: LabelBounds[] = [];
-    for (const { target, satellite, entry } of bodies) {
+    for (const { target, satellite, entry } of projectedContacts) {
       if (!target) continue;
       satellite.getWorldPosition(projected);
       cameraPoint.copy(projected).applyMatrix4(camera.matrixWorldInverse);
@@ -214,7 +220,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       target.style.setProperty("--target-size", `${hitSize}px`);
       target.style.setProperty("--locator-inset", `${Math.max(0, (hitSize - visibleSize - 8) / 2)}px`);
       if (!target.hidden) {
-        const label = placeLabel(x, y, hitSize, entry.name, width, height, placed);
+        const label = placeLabel(x, y, hitSize, entry.name, width, height, placed, entry.id === cometContact.id ? -24 : 0);
         target.dataset.side = label.side;
         target.style.setProperty("--label-shift", `${label.shift}px`);
         target.style.setProperty("--leader-length", `${Math.hypot(8, label.shift)}px`);
@@ -231,8 +237,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       updateResolution(elapsed);
       remaining += Math.min(elapsed / 1000, .085) * .72;
       while (remaining >= simulationStep) {
+        gas.step(simulation.tick);
+        comet.step(simulation.tick);
         simulation.step();
-        gas.step();
         remaining -= simulationStep;
       }
     }
@@ -266,6 +273,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
     major.copy(simulation.major).multiply(displayScale);
     minor.copy(simulation.minor).multiply(displayScale);
+    comet.draw(displayScale, height * renderer.getPixelRatio(), time);
     system.updateMatrixWorld(true);
     renderer.clear();
     hole.render(renderer, camera, system, major, minor, time, activePointer !== null, compact, paused ? 1 : beautyScale);
@@ -295,6 +303,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     system.quaternion.identity();
     simulation.reset();
     gas.reset();
+    comet.reset();
     nextGasImage = 0;
     remaining = 0;
     refreshPrediction();

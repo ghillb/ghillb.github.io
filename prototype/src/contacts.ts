@@ -1,15 +1,25 @@
-export interface OrbitalContact {
+export interface Contact {
   id: string;
   name: string;
   href: string;
+  size: number;
+}
+
+export interface OrbitalContact extends Contact {
   shape: "relay" | "beacon" | "compute";
   radius: number;
   inclination: number;
   phase: number;
-  size: number;
 }
 
 export const hologramColor = "#ffae76";
+
+export const cometContact: Contact = {
+  id: "contact",
+  name: "Contact",
+  href: "mailto:gero.hillebrandt@pm.me",
+  size: .19,
+};
 
 export const contacts: readonly OrbitalContact[] = [
   {

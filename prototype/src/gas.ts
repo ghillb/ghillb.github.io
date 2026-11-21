@@ -1,11 +1,12 @@
 import { DataTexture, LinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector3 } from "three";
-import { binaryAt, majorMass, minorMass } from "./dynamics";
+import { binaryAt, majorMass, minorMass, simulationStep } from "./dynamics";
 
 const angularCells = 192;
 const radialCells = 48;
 const particlesPerDisk = 5700;
 const turn = Math.PI * 2;
-const radialStep = 1 / 240;
+const gasSubsteps = 2;
+const radialStep = simulationStep / gasSubsteps;
 
 function model(mass: number, horizon: number, outer: number, tilt: number, inclination: number, minor: boolean) {
   const x = new Vector3(Math.cos(tilt), Math.sin(tilt), 0);
@@ -187,20 +188,20 @@ export function createGas() {
   const primaryPosition = new Vector3();
   const secondaryPosition = new Vector3();
   const separation = new Vector3();
-  let time = 0;
 
-  function setCompanions(at = time) {
+  function setCompanions(at: number) {
     binaryAt(at, primaryPosition, secondaryPosition);
     separation.subVectors(secondaryPosition, primaryPosition);
     major.setCompanion(separation);
     minor.setCompanion(separation.negate());
   }
 
-  function step() {
-    setCompanions(time + radialStep * .5);
-    major.advance(radialStep);
-    minor.advance(radialStep);
-    time += radialStep;
+  function step(tick: number) {
+    for (let index = 0; index < gasSubsteps; index++) {
+      setCompanions(tick * simulationStep + (index + .5) * radialStep);
+      major.advance(radialStep);
+      minor.advance(radialStep);
+    }
   }
 
   function publish() {
@@ -209,11 +210,10 @@ export function createGas() {
   }
 
   function reset() {
-    time = -.6;
-    setCompanions();
+    setCompanions(-72 * simulationStep);
     major.reset();
     minor.reset();
-    for (let warm = 0; warm < 144; warm++) step();
+    for (let tick = -72; tick < 0; tick++) step(tick);
     publish();
   }
 
@@ -221,7 +221,7 @@ export function createGas() {
   return {
     textures: [major.texture, minor.texture] as const,
     census: [major.census, minor.census] as const,
-    step() { step(); step(); },
+    step,
     publish,
     reset,
     dispose() { major.texture.dispose(); minor.texture.dispose(); },
