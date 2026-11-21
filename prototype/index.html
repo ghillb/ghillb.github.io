@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="Explore Gero Hillebrandt’s writing and open-source projects in an interactive archive orbiting a binary black hole.">
+    <title>Gero Hillebrandt — Orbit Archive</title>
+    <link rel="icon" type="image/png" href="/src/favicon.png">
+  </head>
+  <body>
+    <main class="observatory" aria-labelledby="site-title">
+      <div class="starfield" aria-hidden="true"></div>
+      <div id="scene" class="scene" aria-hidden="true"></div>
+      <div class="atmosphere" aria-hidden="true"></div>
+      <div class="hud-frame" aria-hidden="true"></div>
+
+      <header class="top-hud">
+        <div class="identity">
+          <span class="identity-mark" aria-hidden="true"></span>
+          <div class="identity-text">
+            <p>Orbit archive</p>
+            <h1 id="site-title">Gero Hillebrandt</h1>
+          </div>
+        </div>
+        <div class="flight-controls" aria-label="View controls">
+          <button type="button" id="motion" class="hud-button" hidden><span class="pause-icon" aria-hidden="true"></span><span id="motion-label">Pause</span></button>
+          <button type="button" id="reset" class="hud-button" hidden>Reset view</button>
+          <button type="button" id="index-toggle" class="hud-button" aria-expanded="false" aria-controls="archive-index">Index</button>
+        </div>
+      </header>
+
+      <div id="targets" class="targets" role="group" aria-label="Orbiting projects and posts"></div>
+
+      <nav id="archive-index" class="archive-index" aria-label="Orbit index" hidden>
+        <h2>Orbit index</h2>
+        <ul id="index-list"></ul>
+      </nav>
+
+      <p id="flight-hint" class="flight-hint" hidden>
+        <span class="orbit-icon" aria-hidden="true"></span>
+        <span><span class="desktop-hint">Drag to orbit · Scroll to zoom · </span>Select a contact</span>
+      </p>
+
+      <noscript>
+        <p class="noscript">The orbit needs JavaScript. <a href="https://gerohillebrandt.de/archives/">Read the writing archive</a> or <a href="https://github.com/ghillb">browse the projects</a>.</p>
+      </noscript>
+    </main>
+
+    <dialog id="entry" class="entry" aria-labelledby="entry-title">
+      <header class="entry-header">
+        <span class="entry-kind" id="entry-kind"></span>
+        <button type="button" id="entry-close" class="hud-button" autofocus>Close <kbd>Esc</kbd></button>
+      </header>
+      <div class="entry-scroll" id="entry-scroll">
+        <p class="entry-date" id="entry-date"></p>
+        <h2 id="entry-title"></h2>
+        <div class="entry-text" id="entry-text"></div>
+        <a class="entry-link" id="entry-link" hidden></a>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

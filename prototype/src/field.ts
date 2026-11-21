@@ -1,0 +1,399 @@
+import {
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial,
+  Line, LineSegments, Material, MathUtils, Mesh, PerspectiveCamera, Points, PointsMaterial,
+  Quaternion, Scene, Vector3, WebGLRenderer,
+} from "three";
+import { archive, hologramColor } from "./archive";
+import { createBlackHole } from "./black-hole";
+import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
+import { createSatellite } from "./satellite";
+import { createGas } from "./gas";
+
+interface FieldOptions {
+  targets: Map<string, HTMLButtonElement>;
+  paused: boolean;
+  onAvailability: (available: boolean) => void;
+}
+
+const trailSize = 36;
+const pathSize = 168;
+const orbitColor = "#c98a56";
+
+interface LabelBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function placeLabel(x: number, y: number, hitSize: number, name: string, width: number, height: number, placed: LabelBounds[]) {
+  const labelWidth = name.length * (width <= 680 ? 7.1 : 7.8) + 29;
+  const outward = x < width / 2 ? "left" : "right";
+  const other = outward === "left" ? "right" : "left";
+  const offsets = [0, -20, 20, -34, 34];
+  let best = { side: outward, shift: 0, score: Infinity, bounds: { left: 0, right: 0, top: 0, bottom: 0 } };
+
+  for (const side of [outward, other]) {
+    const left = side === "left" ? x - hitSize / 2 - 7 - labelWidth : x + hitSize / 2 + 7;
+    for (const shift of offsets) {
+      const centerY = y + shift;
+      const bounds = { left, right: left + labelWidth, top: centerY - 14, bottom: centerY + 14 };
+      const viewportOverlap = Math.max(0, 9 - left, bounds.right - width + 9, 76 - bounds.top, bounds.bottom - height + 47);
+      const dx = left + labelWidth / 2 - width / 2;
+      const dy = centerY - height / 2 + dx * .12;
+      const apertureDistance = Math.hypot(dx / (width * .34), dy / (height * .25));
+      const contentOverlap = Math.max(0, 1 - apertureDistance);
+      const collision = placed.some((label) => label.left < bounds.right + 6 && label.right > left - 6
+        && label.top < bounds.bottom + 4 && label.bottom > bounds.top - 4);
+      const score = viewportOverlap * 9 + contentOverlap * 44 + (collision ? 36 : 0)
+        + Math.abs(shift) * .4 + (side === outward ? 0 : 3);
+      if (score < best.score) best = { side, shift, score, bounds };
+    }
+  }
+
+  placed.push(best.bounds);
+  return best;
+}
+
+
+export function createField(host: HTMLElement, options: FieldOptions) {
+  const renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
+  renderer.autoClear = false;
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(41, 1, 0.1, 92);
+  const system = new Group();
+  const compact = host.clientWidth < 680;
+  const gas = createGas();
+  const hole = createBlackHole(gas.textures);
+  const simulation = createSimulation(archive);
+  scene.add(system);
+
+  const trailColors = new Float32Array(trailSize * 3);
+  const trailColor = new Color(hologramColor);
+  for (let index = 0; index < trailSize; index++) {
+    const fade = (1 - index / trailSize) ** 2.4 * (index % 6 === 0 ? 0.9 : 0.40);
+    trailColors.set([trailColor.r * fade, trailColor.g * fade, trailColor.b * fade], index * 3);
+  }
+  const trailMaterial = new PointsMaterial({
+    vertexColors: true, size: 0.029, blending: AdditiveBlending, transparent: true, depthWrite: false,
+  });
+  const stepsMaterial = new LineBasicMaterial({ color: hologramColor, opacity: 0.15, transparent: true, depthWrite: false });
+  hole.fadeGuide(stepsMaterial);
+  const bodies = archive.map((entry, index) => {
+    const { group: satellite, scan } = createSatellite(entry);
+    const orbit = new Line(
+      new BufferGeometry(),
+      new LineBasicMaterial({ color: orbitColor, opacity: 0.15, transparent: true, depthWrite: false }),
+    );
+    hole.fadeGuide(orbit.material);
+    const ticks = new LineSegments(new BufferGeometry(), stepsMaterial);
+    const tracePositions = new BufferAttribute(new Float32Array(trailSize * 3), 3).setUsage(DynamicDrawUsage);
+    const trailGeometry = new BufferGeometry()
+      .setAttribute("position", tracePositions)
+      .setAttribute("color", new BufferAttribute(trailColors, 3));
+    const trail = new Points(trailGeometry, trailMaterial);
+    trail.frustumCulled = false;
+    system.add(orbit, ticks, trail, satellite);
+    return {
+      entry, satellite, scan, orbit, ticks, tracePositions,
+      particle: simulation.particles[index],
+      path: [] as Vector3[],
+      history: [] as Vector3[],
+      button: options.targets.get(entry.id),
+    };
+  });
+  host.append(renderer.domElement);
+
+  const dragAxis = new Vector3();
+  const dragRotation = new Quaternion();
+  const projected = new Vector3();
+  const cameraPoint = new Vector3();
+  const point = new Vector3();
+  const displayScale = new Vector3(1, 1, 1);
+  const major = new Vector3();
+  const minor = new Vector3();
+  let activePointer: { id: number; x: number; y: number } | null = null;
+  let zoom = 1;
+  let remaining = 0;
+  let nextForecast = 0;
+  let nextTrailPoint = 0;
+  let nextGasImage = 0;
+  let averageMs = 16.7;
+  let beautyScale = 1;
+  let slowFrames = 0;
+  let fastFrames = 0;
+  let previousFrame: number | null = null;
+  let raf = 0;
+  let paused = options.paused;
+  let available = true;
+  let narrow = 0;
+  let width = 0;
+  let height = 0;
+  let highlighted: string | null = null;
+
+  function resize() {
+    width = host.clientWidth;
+    height = host.clientHeight;
+    if (!width || !height) return;
+
+    const aspect = width / height;
+    narrow = MathUtils.clamp((1.26 - aspect) / 0.8, 0, 1);
+    const worldWidth = Math.max(MathUtils.lerp(21.5, 16.4, narrow), aspect * 11.8);
+    displayScale.set(MathUtils.lerp(1, .68, narrow), MathUtils.lerp(.74, 1.14, narrow), .67);
+    camera.aspect = aspect;
+    camera.position.z = worldWidth / (2 * aspect * Math.tan(MathUtils.degToRad(camera.fov / 2)));
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, compact ? 1.45 : 1.5));
+    renderer.setSize(width, height, false);
+
+    updateGuides();
+    schedule();
+  }
+
+  function updateGuides() {
+    for (const body of bodies) {
+      const displayPath = body.path.map((position) => position.clone().multiply(displayScale));
+      body.orbit.geometry.setFromPoints(displayPath);
+      body.orbit.geometry.computeBoundingSphere();
+      const tickVertices: Vector3[] = [];
+      for (let index = 9; index < displayPath.length; index += 13) {
+        const origin = displayPath[index];
+        tickVertices.push(origin, origin.clone().multiplyScalar(index % 3 === 0 ? 1.016 : 1.009));
+      }
+      body.ticks.geometry.setFromPoints(tickVertices);
+      body.ticks.geometry.computeBoundingSphere();
+    }
+  }
+
+  function refreshPrediction() {
+    for (const body of bodies) {
+      body.path = sampleOrbit(body.particle, simulation.time, body.entry.radius, pathSize);
+    }
+    updateGuides();
+    nextForecast = simulation.time + 5;
+  }
+
+  function seedTrails() {
+    for (const body of bodies) {
+      body.history = sampleOrbit(body.particle, simulation.time, body.entry.radius, trailSize, true);
+    }
+    nextTrailPoint = simulation.time + .19;
+  }
+
+  function updateResolution(dt: number) {
+    if (dt <= 0 || dt > 300 || activePointer) return;
+    averageMs = MathUtils.lerp(averageMs, dt, .08);
+    slowFrames = averageMs > 38 ? slowFrames + 1 : 0;
+    fastFrames = averageMs < 21 ? fastFrames + 1 : 0;
+    if (slowFrames >= 12) {
+      beautyScale = Math.max(.56, beautyScale - .13);
+      slowFrames = 0;
+    }
+    if (fastFrames >= 42) {
+      beautyScale = Math.min(1, beautyScale + .10);
+      fastFrames = 0;
+    }
+  }
+
+  function positionTargets() {
+    const placed: LabelBounds[] = [];
+    for (const { button, satellite, entry } of bodies) {
+      if (!button) continue;
+      satellite.getWorldPosition(projected);
+      cameraPoint.copy(projected).applyMatrix4(camera.matrixWorldInverse);
+      const diameter = 2 * entry.size * (entry.shape === "ringed" ? 1.85 : entry.shape === "station" ? 1.4 : 1.10);
+      const visibleSize = Math.round(diameter * height * camera.projectionMatrix.elements[5] / (-2 * cameraPoint.z));
+      const hitSize = Math.max(46, visibleSize + 7);
+      projected.project(camera);
+      const x = (1 + projected.x) * 0.5 * width;
+      const y = (1 - projected.y) * 0.5 * height;
+      button.hidden = x < 13 || x > width - 13 || y < 44 || y > height - 34;
+      button.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      button.style.setProperty("--target-size", `${hitSize}px`);
+      button.style.setProperty("--locator-inset", `${Math.max(0, (hitSize - visibleSize - 8) / 2)}px`);
+      if (!button.hidden) {
+        const label = placeLabel(x, y, hitSize, entry.name, width, height, placed);
+        button.dataset.side = label.side;
+        button.style.setProperty("--label-shift", `${label.shift}px`);
+        button.style.setProperty("--leader-length", `${Math.hypot(8, label.shift)}px`);
+        button.style.setProperty("--leader-angle", `${Math.atan2(label.shift, 8)}rad`);
+      }
+    }
+  }
+
+  function renderFrame(now: number) {
+    raf = 0;
+    const elapsed = previousFrame === null ? 0 : now - previousFrame;
+    previousFrame = now;
+    if (!paused) {
+      updateResolution(elapsed);
+      remaining += Math.min(elapsed / 1000, .085) * .72;
+      while (remaining >= simulationStep) {
+        simulation.step();
+        gas.step();
+        remaining -= simulationStep;
+      }
+    }
+    const time = simulation.time;
+    if (time >= nextGasImage) {
+      gas.publish();
+      nextGasImage = time + .027;
+    }
+    if (time >= nextForecast) refreshPrediction();
+    if (time >= nextTrailPoint) {
+      for (const body of bodies) {
+        body.history.pop();
+        body.history.unshift(body.particle.position.clone());
+      }
+      nextTrailPoint = time + .19;
+    }
+
+    for (const [index, body] of bodies.entries()) {
+      body.satellite.position.copy(body.particle.position).multiply(displayScale);
+      body.satellite.rotation.y = time * (0.14 + index * 0.029);
+      body.satellite.rotation.z = Math.sin(time * 0.34 + index) * 0.10;
+      const locked = highlighted === body.entry.id;
+      body.scan(time, locked);
+      body.orbit.material.opacity = locked ? 0.55 : 0.15;
+      for (const [trailIndex, position] of body.history.entries()) {
+        point.copy(position).multiply(displayScale);
+        body.tracePositions.setXYZ(trailIndex, point.x, point.y, point.z);
+      }
+      body.tracePositions.needsUpdate = true;
+    }
+
+    major.copy(simulation.major).multiply(displayScale);
+    minor.copy(simulation.minor).multiply(displayScale);
+    system.updateMatrixWorld(true);
+    renderer.clear();
+    hole.render(renderer, camera, system, major, minor, time, activePointer !== null, compact, paused ? 1 : beautyScale);
+    renderer.render(scene, camera);
+    positionTargets();
+    if (!paused) schedule();
+  }
+
+  function schedule() {
+    if (!raf && available && !document.hidden) raf = requestAnimationFrame(renderFrame);
+  }
+
+  function suspend() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    previousFrame = null;
+  }
+
+  function setPaused(next: boolean) {
+    if (next === paused) return;
+    paused = next;
+    previousFrame = null;
+    schedule();
+  }
+
+  function reset() {
+    system.quaternion.identity();
+    simulation.reset();
+    gas.reset();
+    nextGasImage = 0;
+    remaining = 0;
+    refreshPrediction();
+    seedTrails();
+    zoom = 1;
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    schedule();
+  }
+
+  function highlight(id: string | null) {
+    highlighted = id;
+    schedule();
+  }
+
+  const events = new AbortController();
+  const listen = { signal: events.signal };
+
+  host.addEventListener("pointerdown", (event) => {
+    if (!available || activePointer || event.button !== 0) return;
+    activePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    host.setPointerCapture(event.pointerId);
+  }, listen);
+
+  host.addEventListener("pointermove", (event) => {
+    if (activePointer?.id !== event.pointerId) return;
+    const dx = event.clientX - activePointer.x;
+    const dy = event.clientY - activePointer.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance === 0) return;
+
+    activePointer.x = event.clientX;
+    activePointer.y = event.clientY;
+    // Accumulate each drag in view coordinates so it stays responsive past either pole.
+    dragAxis.set(dy / distance, dx / distance, 0);
+    dragRotation.setFromAxisAngle(dragAxis, distance * 0.004);
+    system.quaternion.premultiply(dragRotation).normalize();
+    schedule();
+  }, listen);
+
+  host.addEventListener("lostpointercapture", () => {
+    activePointer = null;
+    schedule();
+  }, listen);
+
+  host.addEventListener("wheel", (event) => {
+    if (!available || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const distance = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+    zoom = MathUtils.clamp(zoom * Math.exp(-distance * 0.001), 0.77, 2.0);
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    schedule();
+  }, { ...listen, passive: false });
+
+  renderer.domElement.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    available = false;
+    suspend();
+    options.onAvailability(false);
+  }, listen);
+
+  renderer.domElement.addEventListener("webglcontextrestored", () => {
+    available = true;
+    options.onAvailability(true);
+    hole.invalidate();
+    resize();
+  }, listen);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) suspend();
+    else schedule();
+  }, listen);
+
+  refreshPrediction();
+  seedTrails();
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  resize();
+
+  function dispose() {
+    suspend();
+    events.abort();
+    observer.disconnect();
+    const geometries = new Set<BufferGeometry>();
+    const materials = new Set<Material>();
+    scene.traverse((object) => {
+      if (object instanceof Mesh || object instanceof Points || object instanceof Line) {
+        geometries.add(object.geometry);
+        for (const material of [object.material].flat()) materials.add(material);
+      }
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    hole.dispose();
+    gas.dispose();
+    renderer.dispose();
+    renderer.domElement.remove();
+  }
+
+  return { setPaused, reset, highlight, dispose };
+}
