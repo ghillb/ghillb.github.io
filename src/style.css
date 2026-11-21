@@ -198,6 +198,91 @@ h1, h2, p { margin: 0; }
 .link-icon::before { top: 0; border-bottom-color: transparent; }
 .link-icon::after { bottom: 0; border-top-color: transparent; }
 
+.merge-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.observatory:not(.is-interactive) .merge-controls { visibility: hidden; }
+.merge-target {
+  --merge-size: 44px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--merge-size);
+  height: var(--merge-size);
+  margin: calc(var(--merge-size) / -2);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.merge-target:hover, .merge-target:focus-visible, .merge-target[data-holding] { z-index: 1; }
+.merge-target[data-confirmed] { pointer-events: none; }
+.merge-target:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.merge-tooltip {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 56px;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid #986f50a0;
+  background: #120c09ed;
+  color: #f0c9a7;
+  font: .69rem/1.25 var(--mono);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.merge-target:hover .merge-tooltip,
+.merge-target:focus-visible .merge-tooltip,
+.merge-target[data-holding] .merge-tooltip { opacity: 1; }
+.merge-hold {
+  position: absolute;
+  inset: auto -1px -1px;
+  height: 2px;
+  display: none;
+  background: #bc865045;
+}
+.merge-target[data-holding] .merge-hold { display: block; }
+.merge-hold::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: #ffb275;
+  box-shadow: 0 0 7px #ff943f;
+  transform: scaleX(var(--hold, 0));
+  transform-origin: left center;
+}
+.merger-status {
+  position: absolute;
+  top: max(72px, calc(env(safe-area-inset-top) + 58px));
+  left: 50%;
+  margin: 0;
+  padding: 6px 10px;
+  transform: translateX(-50%);
+  border-block: 1px solid #90634565;
+  background: #160e0a9e;
+  color: #f0c9a7;
+  text-transform: uppercase;
+  font: .72rem/1.25 var(--mono);
+  letter-spacing: .16em;
+}
+@media (hover: none) {
+  .merge-target:first-child .merge-tooltip {
+    opacity: .66;
+  }
+  .merge-target[data-holding] .merge-tooltip { opacity: 1; }
+}
+
 .targets { z-index: 3; pointer-events: none; }
 .observatory:not(.is-interactive) .targets { visibility: hidden; }
 .target {

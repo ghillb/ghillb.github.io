@@ -293,7 +293,13 @@ async function initialize() {
         console.warn(fallback, error);
       }
     }
-    field = createField(scene, { targets: targetsById, paused: paused || dialog.open, webgpu, onAvailability: setAvailability });
+    field = createField(scene, {
+      targets: targetsById, paused: paused || dialog.open, webgpu, onAvailability: setAvailability,
+      onMergerStart() {
+        paused = false;
+        updateMotion();
+      },
+    });
     if (scene.dataset.diskStyle) diskStyle.value = scene.dataset.diskStyle;
     skyStyle.value = "crisp";
     scene.dataset.renderer = webgpu?.kind ?? "webgl";

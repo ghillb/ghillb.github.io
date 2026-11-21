@@ -1,3 +1,4 @@
+import type { MergerOptics } from "./merger";
 import { Quaternion, Vector2, Vector4 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import { defaultDiskStyle, gasProfiles, type DiskStyle } from "./gas";
@@ -22,7 +23,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
   const lastOrientation = new Quaternion(0, 0, 0, 0);
   const previousPrimary = new Vector4();
   const previousSecondary = new Vector4();
-  const values = new Float32Array(60);
+  const values = new Float32Array(64);
   const frame = device.createBuffer({ size: values.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   const deflection = createDeflectionTable();
@@ -134,7 +135,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     render.end();
   }
 
-  function writeFrame() {
+  function writeFrame(merger?: MergerOptics) {
     const { primary: primaryDisk, secondary: secondaryDisk, tidal } = gas.profile;
     const matrix = view.viewToSystem.elements;
     values.set(matrix.slice(0, 3), 0);
@@ -156,6 +157,10 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     values[56] = view.secondaryNear ? 1 : 0;
     values[57] = Number(tidal);
     values[58] = Number(classicSky);
+    values[60] = merger?.primaryEmission ?? 1;
+    values[61] = merger?.secondaryEmission ?? 1;
+    values[62] = merger?.shearX ?? 0;
+    values[63] = merger?.shearY ?? 0;
     device.queue.writeBuffer(frame, 0, values);
   }
 
@@ -183,7 +188,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     },
     render(
       renderer: WebGLRenderer, camera: PerspectiveCamera, system: Group,
-      primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1,
+      primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1, merger?: MergerOptics,
     ) {
       const { primary: primaryDisk, secondary: secondaryDisk } = gas.profile;
       renderer.getDrawingBufferSize(drawingBuffer);
@@ -191,7 +196,11 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
         canvas.width = drawingBuffer.x;
         canvas.height = drawingBuffer.y;
       }
-      view.update(camera, system, primary, secondary, primaryDisk.horizon, secondaryDisk.horizon);
+      view.update(
+        camera, system, primary, secondary,
+        primaryDisk.horizon * (merger?.primaryScale ?? 1),
+        secondaryDisk.horizon * (merger?.secondaryScale ?? 1),
+      );
       const mapWidth = moving ? dragLensSize : view.lensSize(drawingBuffer.x, false, compact);
       const sizeChanged = shouldResizeLens(lensWidth, mapWidth, moving);
       const lensStale = sizeChanged || !lastOrientation.equals(view.orientation);
@@ -210,7 +219,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
       const encoder = device.createCommandEncoder();
       gas.record(encoder);
       if (lensStale || imageStale || time !== lastTime || !previousPrimary.equals(view.primaryFrame) || !previousSecondary.equals(view.secondaryFrame)) {
-        writeFrame();
+        writeFrame(merger);
         previousPrimary.copy(view.primaryFrame);
         previousSecondary.copy(view.secondaryFrame);
         lastTime = time;

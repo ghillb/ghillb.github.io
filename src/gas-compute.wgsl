@@ -19,10 +19,10 @@ fn acceleration(point: vec2f, radius: f32, disk: vec4f, companion: vec4f) -> vec
   let distance = max(disk.y * 1.85, radius - disk.y);
   let gravity = -disk.x / (max(radius, disk.y) * distance * distance);
   let offset = companion.xy - point;
-  let d2 = dot(offset, offset) + companion.z;
+  let d2 = max(.000001, dot(offset, offset) + companion.z);
   let c2 = dot(companion.xy, companion.xy) + companion.z;
-  let tide = disk.w / (d2 * sqrt(d2));
-  let centreTide = disk.w / (c2 * sqrt(c2));
+  let tide = disk.w * companion.w / (d2 * sqrt(d2));
+  let centreTide = disk.w * companion.w / (c2 * sqrt(c2));
   return point * gravity + offset * tide - companion.xy * centreTide;
 }
 

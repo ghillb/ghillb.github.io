@@ -5,10 +5,13 @@ import {
 } from "three";
 import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
-import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
+import { createGravityStep, createSimulation, orbitalRate, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
 import type { DiskStyle } from "./gas";
 import { createComet } from "./comet";
+import { createMerger } from "./merger";
+import { createMergerWaves } from "./merger-waves";
+import { createMergeControls } from "./merge-controls";
 import { summarize, type BenchmarkResult } from "./benchmark";
 import type { createWebGpuOptics } from "./webgpu-optics";
 
@@ -19,6 +22,7 @@ interface FieldOptions {
   paused: boolean;
   webgpu?: WebGpuOptics;
   onAvailability: (available: boolean) => void;
+  onMergerStart: () => void;
 }
 
 const trailSize = 36;
@@ -72,9 +76,22 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const webgpu = options.webgpu;
   const hole = webgpu ?? createBlackHole();
   if (webgpu) host.append(webgpu.canvas);
-  const simulation = createSimulation(contacts);
-  const comet = createComet();
-  system.add(comet.group);
+  const merger = createMerger();
+  const waves = createMergerWaves();
+  const simulation = createSimulation(contacts, merger.motion);
+  const prediction = createGravityStep(merger.motion);
+  const comet = createComet(merger.motion);
+  const events = new AbortController();
+  const listen = { signal: events.signal };
+  const controls = createMergeControls(host, events.signal, schedule, () => {
+    if (!available || benchmarking || merger.started) return;
+    merger.start(simulation.time);
+    nextForecast = simulation.time;
+    options.onMergerStart();
+  });
+  system.add(comet.group, waves.mesh);
+  renderer.domElement.setAttribute("aria-hidden", "true");
+  webgpu?.canvas.setAttribute("aria-hidden", "true");
   scene.add(system);
 
   const trailColors = new Float32Array(trailSize * 3);
@@ -186,7 +203,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function refreshPrediction() {
     for (const body of bodies) {
-      body.path = sampleOrbit(body.particle, simulation.time, body.entry.radius, pathSize);
+      body.path = sampleOrbit(body.particle, simulation.time, body.entry.radius, pathSize, false, prediction);
     }
     updateGuides();
     nextForecast = simulation.time + 5;
@@ -194,7 +211,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function seedTrails() {
     for (const body of bodies) {
-      body.history = sampleOrbit(body.particle, simulation.time, body.entry.radius, trailSize, true);
+      body.history = sampleOrbit(body.particle, simulation.time, body.entry.radius, trailSize, true, prediction);
     }
     nextTrailPoint = simulation.time + .19;
   }
@@ -246,14 +263,19 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     previousFrame = now;
     if (!paused || benchmarking) {
       if (!benchmarking) updateResolution(elapsed);
-      remaining += Math.min(elapsed / 1000, .085) * .72;
-      while (remaining >= simulationStep) {
-        hole.gas.step(simulation.tick);
+      remaining += Math.min(elapsed / 1000, .085) * orbitalRate;
+      const steps = Math.floor(remaining / simulationStep);
+      if (merger.started) {
+        merger.advance(elapsed / 1000, simulation.time, (simulation.tick + steps) * simulationStep);
+      }
+      for (let step = 0; step < steps; step++) {
+        hole.gas.step(simulation.tick, merger.started ? merger.gasMotion : undefined);
         comet.step(simulation.tick);
         simulation.step();
-        remaining -= simulationStep;
       }
+      remaining -= steps * simulationStep;
     }
+    if (!benchmarking) controls.advance(now);
     const time = simulation.time;
     if (time >= nextGasImage) {
       hole.gas.publish();
@@ -282,15 +304,25 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       body.tracePositions.needsUpdate = true;
     }
 
+    const mergerOptics = merger.started ? merger.optics() : undefined;
+    const age = merger.started ? merger.age : undefined;
     major.copy(simulation.major).multiply(displayScale);
     minor.copy(simulation.minor).multiply(displayScale);
+    waves.draw(age ?? 0, merger.phase, displayScale, mergerOptics?.primaryScale ?? 1);
     comet.draw(displayScale, height * renderer.getPixelRatio(), time);
     system.updateMatrixWorld(true);
     renderer.clear();
-    hole.render(renderer, camera, system, major, minor, time, benchmarkDrag ?? (pointers.size > 0), compact, paused || benchmarking ? 1 : beautyScale);
+    hole.render(
+      renderer, camera, system, major, minor, time + (age ?? 0),
+      benchmarkDrag ?? (pointers.size > 0 && !controls.holding), compact, paused || benchmarking ? 1 : beautyScale, mergerOptics,
+    );
     renderer.render(scene, camera);
     positionTargets();
-    if (!paused) schedule();
+    controls.draw(
+      age, [major, minor], [hole.gas.profile.primary.horizon, hole.gas.profile.secondary.horizon],
+      system.matrixWorld, camera, width, height,
+    );
+    if (!paused || controls.holding) schedule();
   }
 
   function schedule() {
@@ -298,6 +330,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }
 
   function suspend() {
+    controls.cancel();
     cancelAnimationFrame(raf);
     raf = 0;
     previousFrame = null;
@@ -306,6 +339,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   function setPaused(next: boolean) {
     if (next === paused) return;
     paused = next;
+    if (paused) controls.cancel();
     previousFrame = null;
     schedule();
   }
@@ -323,7 +357,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     hole.setDiskStyle(next, simulation.tick);
     diskStyle = next;
     host.dataset.diskStyle = next;
-    previousFrame = null;
+    if (!merger.started) previousFrame = null;
     nextGasImage = simulation.time;
     schedule();
     return diskStyle;
@@ -340,6 +374,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function reset() {
     system.quaternion.identity();
+    controls.cancel();
+    merger.reset();
     simulation.reset();
     hole.gas.reset();
     comet.reset();
@@ -358,9 +394,6 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     highlighted = id;
     schedule();
   }
-
-  const events = new AbortController();
-  const listen = { signal: events.signal };
 
   async function benchmark(): Promise<BenchmarkResult> {
     if (benchmarking) throw new Error("A benchmark is already running.");
@@ -435,6 +468,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     if (first && (first.type !== "touch" || event.pointerType !== "touch")) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
     host.setPointerCapture(event.pointerId);
+    if (first) controls.cancel();
+    else controls.press(event);
   }, listen);
 
   host.addEventListener("pointermove", (event) => {
@@ -443,6 +478,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
     const [first, second] = pointers.values();
+    if (!second && controls.suppressDrag(event, Math.hypot(dx, dy))) return;
     const initialDistance = first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
@@ -462,6 +498,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }, listen);
 
   function finishPointer(event: PointerEvent) {
+    controls.release(event);
     if (pointers.delete(event.pointerId)) schedule();
   }
   host.addEventListener("pointerup", finishPointer, listen);
@@ -510,6 +547,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   function dispose() {
     suspend();
     events.abort();
+    controls.dispose();
+    waves.dispose();
     observer.disconnect();
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();

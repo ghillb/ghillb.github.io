@@ -2,7 +2,7 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, IcosahedronGeometry,
   Mesh, MeshBasicMaterial, Points, ShaderMaterial, Vector3,
 } from "three";
-import { binaryAt, binaryPeriod, createGravityStep, simulationStep } from "./dynamics";
+import { binaryAt, binaryPeriod, createGravityStep, majorMass, remnantMass, simulationStep } from "./dynamics";
 import { primaryDisk, secondaryDisk } from "./gas";
 import { cometContact } from "./contacts";
 
@@ -75,7 +75,7 @@ function cloud(capacity: number, color: number) {
   };
 }
 
-export function createComet() {
+export function createComet(motion = binaryAt) {
   const group = new Group();
   const comet = new Group();
   const nucleus = new Mesh(new IcosahedronGeometry(.51, 1), new MeshBasicMaterial({ color: 0xffbe81 }));
@@ -85,7 +85,7 @@ export function createComet() {
   const dust = cloud(1536, 0xff914c);
   group.add(comet, dust.points);
 
-  const gravity = createGravityStep();
+  const gravity = createGravityStep(motion);
   const visitor = { position: new Vector3(), velocity: new Vector3() };
   const centres = [new Vector3(), new Vector3()] as const;
   const offset = new Vector3();
@@ -103,10 +103,10 @@ export function createComet() {
     visitor.velocity.set(-2.15, -.14, -.10);
   }
 
-  function emitDust() {
-    const fromPrimary = visitor.position.distanceToSquared(centres[0]);
-    const fromSecondary = visitor.position.distanceToSquared(centres[1]);
-    const exposure = Math.min(1, .24 / fromPrimary * primaryDisk.mass + .24 / fromSecondary * secondaryDisk.mass);
+  function emitDust(joined: number) {
+    const fromPrimary = Math.max(.000001, visitor.position.distanceToSquared(centres[0]));
+    const fromSecondary = Math.max(.000001, visitor.position.distanceToSquared(centres[1]));
+    const exposure = Math.min(1, .24 / fromPrimary * (majorMass + (remnantMass - majorMass) * joined) + .24 / fromSecondary * secondaryDisk.mass * (1 - joined));
     if (random() > Math.min(1, .25 + exposure * 6)) return;
     for (let index = 0; index < 6; index++) {
       const tracer = dust.emit();
@@ -122,9 +122,11 @@ export function createComet() {
     }
   }
 
-  function swallowed(position: Vector3) {
-    return position.distanceToSquared(centres[0]) <= primaryDisk.horizon ** 2
-      || position.distanceToSquared(centres[1]) <= secondaryDisk.horizon ** 2;
+  function swallowed(position: Vector3, joined: number) {
+    const primaryRadius = primaryDisk.horizon * (1 + (remnantMass / majorMass - 1) * joined);
+    const secondaryRadius = secondaryDisk.horizon * (1 - joined);
+    return position.distanceToSquared(centres[0]) <= primaryRadius ** 2
+      || position.distanceToSquared(centres[1]) <= secondaryRadius ** 2;
   }
 
   function reset() {
@@ -146,15 +148,14 @@ export function createComet() {
         launch();
       }
       gravity.prepare(time, simulationStep);
-      binaryAt(time, centres[0], centres[1]);
-      emitDust();
+      emitDust(motion(time, centres[0], centres[1]));
       gravity.advance(visitor);
-      binaryAt(time + simulationStep, centres[0], centres[1]);
+      const joined = motion(time + simulationStep, centres[0], centres[1]);
       for (const tracer of dust.tracers) {
         if (tracer.age >= cometLifetime) continue;
         gravity.advance(tracer);
         tracer.age += simulationStep;
-        if (swallowed(tracer.position)) tracer.age = Infinity;
+        if (swallowed(tracer.position, joined)) tracer.age = Infinity;
       }
     },
     draw(scale: Vector3, height: number, time: number) {

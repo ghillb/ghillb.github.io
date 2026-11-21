@@ -12,6 +12,7 @@ struct Frame {
   secondaryY: vec4f,
   deflectionDomain: vec4f,
   optics: vec4f,
+  merger: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -335,22 +336,39 @@ fn traceBinary(initial: vec3f, front: vec4f, rear: vec4f) -> BinaryRay {
 }
 
 @fragment fn radiance(input: Screen) -> @location(0) vec4f {
-  let ray = normalize(vec3f(input.xy * frame.frustum.xy, -1.0));
+  var screen = input.xy;
+  let single = frame.secondaryLens.w == 0.0;
+  if (single) {
+    let offset = (screen - frame.primaryFrame.xy) * frame.frustum.xy;
+    let radius = length((screen - frame.primaryFrame.xy) / frame.primaryFrame.zw);
+    let shear = vec2f(dot(frame.merger.zw, offset), dot(vec2f(frame.merger.w, -frame.merger.z), offset));
+    screen += shear * (1.0 - smoothstep(.18, .6, radius)) / frame.frustum.xy;
+  }
+  let ray = normalize(vec3f(screen * frame.frustum.xy, -1.0));
   var frontLight: vec4f;
   var rearLight = vec4f(0.0);
   var path: BinaryRay;
 
-  if (frame.optics.x > .5) {
+  if (single) {
+    let lens = deflect(ray, ray * (frame.primaryLens.z / ray.z), frame.primaryLens);
+    path = BinaryRay(lens.direction, vec2f(0.0), false, lens.escapes);
+    frontLight = observeHole(majorMap, 0, screen, frame.primaryFrame, frame.primaryX, frame.primaryY.xyz);
+    frontLight *= vec4f(vec3f(frame.merger.x), 1.0);
+  } else if (frame.optics.x > .5) {
     path = traceBinary(ray, frame.secondaryLens, frame.primaryLens);
     frontLight = observeHole(minorMap, 1, input.xy, frame.secondaryFrame, frame.secondaryX, frame.secondaryY.xyz);
+    frontLight *= vec4f(vec3f(frame.merger.y), 1.0);
     if (path.reachesRear) {
       rearLight = observeHole(majorMap, 0, path.rearScreen, frame.primaryFrame, frame.primaryX, frame.primaryY.xyz);
+      rearLight *= vec4f(vec3f(frame.merger.x), 1.0);
     }
   } else {
     path = traceBinary(ray, frame.primaryLens, frame.secondaryLens);
     frontLight = observeHole(majorMap, 0, input.xy, frame.primaryFrame, frame.primaryX, frame.primaryY.xyz);
+    frontLight *= vec4f(vec3f(frame.merger.x), 1.0);
     if (path.reachesRear) {
       rearLight = observeHole(minorMap, 1, path.rearScreen, frame.secondaryFrame, frame.secondaryX, frame.secondaryY.xyz);
+      rearLight *= vec4f(vec3f(frame.merger.y), 1.0);
     }
   }
 

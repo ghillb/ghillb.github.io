@@ -39,8 +39,14 @@ export function createOpticalView() {
       orientation.copy(system.quaternion).invert();
       camera.updateMatrixWorld();
       const majorDepth = projectHole(primary, primaryRadius, camera, system, primaryFrame, primaryLens);
-      const minorDepth = projectHole(secondary, secondaryRadius, camera, system, secondaryFrame, secondaryLens);
-      secondaryNear = minorDepth < majorDepth;
+      if (secondaryRadius > 0) {
+        const minorDepth = projectHole(secondary, secondaryRadius, camera, system, secondaryFrame, secondaryLens);
+        secondaryNear = minorDepth < majorDepth;
+      } else {
+        secondaryFrame.set(-4, -4, 0, 0);
+        secondaryLens.set(0, 0, 0, 0);
+        secondaryNear = false;
+      }
       frustum.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
     },
     updateOrientation() {

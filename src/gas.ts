@@ -7,6 +7,9 @@ export const radialStep = simulationStep / gasSubsteps;
 export type DiskStyle = "classic" | "tidal";
 export const defaultDiskStyle: DiskStyle = "tidal";
 
+// Sample the companion position and the remaining strength of its tide.
+export type TidalMotion = (time: number, primary: Vector3, secondary: Vector3) => number;
+
 export interface GasLayout {
   angularCells: number;
   radialCells: number;
@@ -81,6 +84,7 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
   let companionX = 0;
   let companionY = 0;
   let companionNormalSquared = 0;
+  let companionMass = disk.companionMass;
   let ownTideX = 0;
   let ownTideY = 0;
   let ax = 0;
@@ -105,13 +109,14 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
     matter[index + 3] = cos * speed - sin * inward;
   }
 
-  function setCompanion(relativePosition: Vector3) {
+  function setCompanion(relativePosition: Vector3, strength: number) {
+    companionMass = disk.companionMass * strength;
     companionX = relativePosition.dot(disk.x);
     companionY = relativePosition.dot(disk.y);
     const normalDistance = relativePosition.dot(disk.normal);
     companionNormalSquared = normalDistance ** 2;
     const distanceSquared = relativePosition.lengthSq();
-    const tideFactor = disk.companionMass / (distanceSquared * Math.sqrt(distanceSquared));
+    const tideFactor = companionMass / (distanceSquared * Math.sqrt(distanceSquared));
     ownTideX = companionX * tideFactor;
     ownTideY = companionY * tideFactor;
   }
@@ -123,8 +128,8 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
     const gravity = -disk.mass / (Math.max(radius, disk.horizon) * distanceToHorizon ** 2);
     const dx = companionX - x;
     const dy = companionY - y;
-    const d2 = dx * dx + dy * dy + companionNormalSquared;
-    const tide = disk.companionMass / (d2 * Math.sqrt(d2));
+    const d2 = Math.max(1e-6, dx * dx + dy * dy + companionNormalSquared);
+    const tide = companionMass / (d2 * Math.sqrt(d2));
     ax = x * gravity + dx * tide - ownTideX;
     ay = y * gravity + dy * tide - ownTideY;
   }
@@ -285,16 +290,17 @@ export function createGas(
   const secondaryPosition = new Vector3();
   const separation = new Vector3();
 
-  function setCompanions(at: number) {
-    binaryAt(at, primaryPosition, secondaryPosition);
+  function setCompanions(at: number, tidalMotion?: TidalMotion) {
+    const strength = tidalMotion ? tidalMotion(at, primaryPosition, secondaryPosition) : 1;
+    if (!tidalMotion) binaryAt(at, primaryPosition, secondaryPosition);
     separation.subVectors(secondaryPosition, primaryPosition);
-    major.setCompanion(separation);
-    minor.setCompanion(separation.negate());
+    major.setCompanion(separation, strength);
+    minor.setCompanion(separation.negate(), strength);
   }
 
-  function step(tick: number) {
+  function step(tick: number, tidalMotion?: TidalMotion) {
     for (let index = 0; index < gasSubsteps; index++) {
-      setCompanions(tick * simulationStep + (index + .5) * radialStep);
+      setCompanions(tick * simulationStep + (index + .5) * radialStep, tidalMotion);
       major.advance(radialStep);
       minor.advance(radialStep);
     }

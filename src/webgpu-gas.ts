@@ -1,11 +1,13 @@
 import { Vector3 } from "three";
 import { binaryAt } from "./dynamics";
-import { createGas, gasProfiles, gasSubsteps, radialStep, type DiskStyle, type GasLayout } from "./gas";
+import { createGas, gasProfiles, gasSubsteps, radialStep, type DiskStyle, type GasLayout, type TidalMotion } from "./gas";
 import source from "./gas-compute.wgsl?raw";
 
 const maxSteps = 16;
 
-export function createWebGpuGas(device: GPUDevice, style: DiskStyle, layout: GasLayout, startTick = 0) {
+export function createWebGpuGas(
+  device: GPUDevice, style: DiskStyle, layout: GasLayout, startTick = 0,
+) {
   const profile = gasProfiles[style];
   const { primary: primaryDisk, secondary: secondaryDisk, tidal } = profile;
   const { angularCells, radialCells, particlesPerDisk } = layout;
@@ -69,6 +71,7 @@ export function createWebGpuGas(device: GPUDevice, style: DiskStyle, layout: Gas
   const minor = new Vector3();
   const relative = new Vector3();
   let firstSubstep = 0;
+  let motion: TidalMotion | undefined;
   let pending = 0;
   let reconstruct = true;
   let initialSeed: ReturnType<ReturnType<typeof createGas>["snapshot"]> | undefined;
@@ -93,7 +96,8 @@ export function createWebGpuGas(device: GPUDevice, style: DiskStyle, layout: Gas
 
   return {
     emissionView, particles, emission, module, reset, layout, profile,
-    step(tick: number) {
+    step(tick: number, currentMotion?: TidalMotion) {
+      motion = currentMotion;
       if (pending === 0) firstSubstep = tick * gasSubsteps;
       pending += gasSubsteps;
     },
@@ -109,11 +113,13 @@ export function createWebGpuGas(device: GPUDevice, style: DiskStyle, layout: Gas
         pendingSeed = undefined;
       }
       for (let step = 0; step < pending; step++) {
-        binaryAt((firstSubstep + step + .5) * radialStep, major, minor);
+        const time = (firstSubstep + step + .5) * radialStep;
+        const strength = motion ? motion(time, major, minor) : 1;
+        if (!motion) binaryAt(time, major, minor);
         relative.subVectors(minor, major);
-        floats.set([relative.dot(primaryDisk.x), relative.dot(primaryDisk.y), relative.dot(primaryDisk.normal) ** 2], 16 + step * 8);
+        floats.set([relative.dot(primaryDisk.x), relative.dot(primaryDisk.y), relative.dot(primaryDisk.normal) ** 2, strength], 16 + step * 8);
         relative.negate();
-        floats.set([relative.dot(secondaryDisk.x), relative.dot(secondaryDisk.y), relative.dot(secondaryDisk.normal) ** 2], 20 + step * 8);
+        floats.set([relative.dot(secondaryDisk.x), relative.dot(secondaryDisk.y), relative.dot(secondaryDisk.normal) ** 2, strength], 20 + step * 8);
       }
       integers[9] = pending;
       integers[10] = firstSubstep;

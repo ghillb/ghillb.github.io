@@ -1,3 +1,4 @@
+import type { MergerOptics } from "./merger";
 import {
   Camera, LinearFilter, Mesh, NearestFilter, PlaneGeometry, Quaternion,
   Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget,
@@ -66,6 +67,7 @@ export function createBlackHole() {
     uSecondaryNear: { value: 0 },
     uTidalDisk: { value: Number(gas.profile.tidal) },
     uClassicSky: { value: 0 },
+    uMerger: { value: new Vector4(1, 1, 0, 0) },
   };
   const screen = new Scene();
   const screenCamera = new Camera();
@@ -128,12 +130,17 @@ export function createBlackHole() {
     },
     render(
       renderer: WebGLRenderer, camera: PerspectiveCamera, system: Group,
-      primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1,
+      primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1, merger?: MergerOptics,
     ) {
       const { primary: primaryDisk, secondary: secondaryDisk } = gas.profile;
       renderer.getDrawingBufferSize(drawingBuffer);
-      view.update(camera, system, primary, secondary, primaryDisk.horizon, secondaryDisk.horizon);
+      view.update(
+        camera, system, primary, secondary,
+        primaryDisk.horizon * (merger?.primaryScale ?? 1),
+        secondaryDisk.horizon * (merger?.secondaryScale ?? 1),
+      );
       uniforms.uSecondaryNear.value = view.secondaryNear ? 1 : 0;
+      uniforms.uMerger.value.set(merger?.primaryEmission ?? 1, merger?.secondaryEmission ?? 1, merger?.shearX ?? 0, merger?.shearY ?? 0);
 
       const mapWidth = view.lensSize(drawingBuffer.x, moving, compact);
       const qualityChanged = shouldResizeLens(lensMap.width, mapWidth, moving);

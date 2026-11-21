@@ -23,6 +23,7 @@ uniform vec4 uSecondaryLens;
 uniform float uSecondaryNear;
 uniform float uTidalDisk;
 uniform float uClassicSky;
+uniform vec4 uMerger;
 varying vec2 vScreen;
 
 const float PI = 3.14159265359;
@@ -329,22 +330,40 @@ void main() {
   vec3 ray = normalize(uViewToSystem * vec3(vScreen * uLensFrustum, -1.0));
   gl_FragColor = trace(ray);
 #else
-  vec3 ray = normalize(vec3(vScreen * uFrustum, -1.0));
+  vec2 screen = vScreen;
+  bool single = uSecondaryLens.w == 0.0;
+  if (single) {
+    vec2 offset = (screen - uPrimary.xy) * uFrustum;
+    float radius = length((screen - uPrimary.xy) / uPrimary.zw);
+    vec2 shear = vec2(dot(uMerger.zw, offset), dot(vec2(uMerger.w, -uMerger.z), offset));
+    screen += shear * (1.0 - smoothstep(.18, .6, radius)) / uFrustum;
+  }
+  vec3 ray = normalize(vec3(screen * uFrustum, -1.0));
   vec4 frontLight;
   vec4 rearLight = vec4(0.0);
   BinaryRay path;
 
-  if (uSecondaryNear > .5) {
+  if (single) {
+    vec3 direction = ray;
+    bool escapes = deflect(direction, ray * (uPrimaryLens.z / ray.z), uPrimaryLens);
+    path = BinaryRay(direction, vec2(0.0), false, escapes);
+    frontLight = observeHole(uLensMap, uMajorGas, screen, uPrimary, uMajorNormal, uMajorOuter);
+    frontLight.rgb *= uMerger.x;
+  } else if (uSecondaryNear > .5) {
     path = traceBinary(ray, uSecondaryLens, uPrimaryLens);
     frontLight = observeHole(uMinorLensMap, uMinorGas, vScreen, uSecondary, uMinorNormal, uMinorOuter);
+    frontLight.rgb *= uMerger.y;
     if (path.reachesRear) {
       rearLight = observeHole(uLensMap, uMajorGas, path.rearScreen, uPrimary, uMajorNormal, uMajorOuter);
+      rearLight.rgb *= uMerger.x;
     }
   } else {
     path = traceBinary(ray, uPrimaryLens, uSecondaryLens);
     frontLight = observeHole(uLensMap, uMajorGas, vScreen, uPrimary, uMajorNormal, uMajorOuter);
+    frontLight.rgb *= uMerger.x;
     if (path.reachesRear) {
       rearLight = observeHole(uMinorLensMap, uMinorGas, path.rearScreen, uSecondary, uMinorNormal, uMinorOuter);
+      rearLight.rgb *= uMerger.y;
     }
   }
 
