@@ -22,6 +22,7 @@ uniform vec4 uPrimaryLens;
 uniform vec4 uSecondaryLens;
 uniform float uSecondaryNear;
 uniform float uTidalDisk;
+uniform float uClassicSky;
 varying vec2 vScreen;
 
 const float PI = 3.14159265359;
@@ -48,7 +49,54 @@ float valueNoise(vec2 p, float period) {
   );
 }
 
-float starLayer(vec2 sky, float columns, float threshold) {
+const vec2 STAR_GRID = vec2(768.0, 384.0);
+
+vec2 skyCoordinates(vec3 direction) {
+  float longitude = abs(direction.x) + abs(direction.z) > .000001 ? atan(direction.x, -direction.z) : 0.0;
+  return vec2(longitude / (2.0 * PI) + .5, direction.y * .5 + .5);
+}
+
+vec3 starAt(vec2 cell, vec2 position, vec2 dx, vec2 dy, float inverseDeterminant) {
+  if (cell.y < 0.0 || cell.y >= STAR_GRID.y) return vec3(0.0);
+  vec2 key = vec2(mod(cell.x, STAR_GRID.x), cell.y);
+  float seed = hash(key);
+  if (seed < .951) return vec3(0.0);
+  vec2 center = cell + .20 + .60 * vec2(hash(key + 17.3), hash(key - 29.2));
+  vec2 offset = center - position;
+  vec2 pixels = vec2(offset.x * dy.y - offset.y * dy.x, dx.x * offset.y - dx.y * offset.x) * inverseDeterminant;
+  float rank = (seed - .951) / .049;
+  float width = .44 + .14 * rank;
+  float response = exp(-.5 * dot(pixels, pixels) / (width * width));
+  vec3 tint = mix(vec3(.64, .79, 1.0), vec3(1.0, .86, .70), hash(key + 43.7));
+  return tint * response * (.010 + .51 * pow(rank, 4.0));
+}
+
+vec3 pointStars(vec2 position, vec2 dx, vec2 dy, float unlensedArea) {
+  // Keep the footprint continuous across the longitude seam.
+  dx.x -= STAR_GRID.x * round(dx.x / STAR_GRID.x);
+  dy.x -= STAR_GRID.x * round(dy.x / STAR_GRID.x);
+  float determinant = dx.x * dy.y - dx.y * dy.x;
+  vec2 extent = 1.55 * (abs(dx) + abs(dy));
+  float span = max(extent.x, extent.y);
+  // Near a caustic, a pixel can cover too many cells for a local approximation.
+  if (abs(determinant) < .000001 || span >= 1.60) return vec3(0.0);
+  vec2 low = floor(position - extent + .20);
+  vec2 high = floor(position + extent - .20);
+  if (any(greaterThan(low, high))) return vec3(0.0);
+
+  // Map subpixel source offsets through the inverse local sky Jacobian.
+  float inverse = 1.0 / determinant;
+  vec3 stars = vec3(0.0);
+  for (float row = low.y; row <= high.y; row += 1.0) {
+    for (float col = low.x; col <= high.x; col += 1.0) {
+      stars += starAt(vec2(col, row), position, dx, dy, inverse);
+    }
+  }
+  float magnification = clamp(sqrt(unlensedArea / abs(determinant)), .68, 2.25);
+  return stars * magnification * (1.0 - smoothstep(1.05, 1.60, span));
+}
+
+float classicStarLayer(vec2 sky, float columns, float threshold) {
   vec2 p = sky * vec2(columns, columns * .5);
   vec2 cell = floor(p);
   cell.x = mod(cell.x, columns);
@@ -56,25 +104,26 @@ float starLayer(vec2 sky, float columns, float threshold) {
   if (seed < threshold) return 0.0;
   vec2 center = vec2(hash(cell + 17.3), hash(cell - 29.2)) * .68 + .16;
   vec2 d = fract(p) - center;
-  float radius = dot(d, d);
-  return exp(-radius * (52.0 + seed * 150.0)) * pow((seed - threshold) / (1.0 - threshold), 2.4);
+  return exp(-dot(d, d) * (52.0 + seed * 150.0)) * pow((seed - threshold) / (1.0 - threshold), 2.4);
 }
 
-vec3 distantSky(vec3 direction) {
-  // Each direction samples one fixed sky, including rays bent back toward
-  // the observer. Longitude wraps so a full orbit has no sky seam.
-  vec2 sky = vec2(atan(direction.x, -direction.z) / (2.0 * PI) + .5, direction.y * .5 + .5);
+vec3 distantSky(vec3 direction, vec2 sky, vec2 dx, vec2 dy, float unlensedArea) {
   float dust = valueNoise(sky * vec2(80.0, 40.0) + 7.0, 80.0);
   float clouds = valueNoise(sky * vec2(29.0, 15.0) - 12.0, 29.0);
-  float latitude = dot(direction, vec3(-.23, .958, .169));
-  float band = exp(-pow(latitude * 13.0, 2.0)) * (.24 + .76 * clouds);
-  float fine = starLayer(sky, 536.0, .908 - band * .065);
-  float large = starLayer(sky + .113, 274.0, .979);
+  float latitude = dot(direction, vec3(-.23, .958, .169)) * 13.0;
+  float band = exp(-latitude * latitude) * (.24 + .76 * clouds);
+  vec3 stars;
+  if (uClassicSky > .5) {
+    float fine = classicStarLayer(sky, 536.0, .908 - band * .065);
+    float large = classicStarLayer(sky + .113, 274.0, .979);
+    stars = fine * vec3(.093, .082, .078) * (1.0 + band * .62) + large * vec3(.26, .21, .17);
+  } else {
+    stars = pointStars(sky * STAR_GRID, dx, dy, unlensedArea) * (1.0 + band * .42);
+  }
   vec3 blackSky = vec3(.0014, .0011, .00094);
   return blackSky * (.72 + .54 * clouds)
     + band * (.21 + .79 * dust * dust) * vec3(.0032, .0025, .0020)
-    + fine * vec3(.093, .082, .078) * (1.0 + band * .62)
-    + large * vec3(.26, .21, .17);
+    + stars;
 }
 
 // Density and temperature come from the numerical gas tracers, in the
@@ -299,7 +348,12 @@ void main() {
     }
   }
 
-  vec3 sky = path.reachesSky ? distantSky(uViewToSystem * path.skyDirection) : vec3(0.0);
+  vec3 skyDirection = uViewToSystem * path.skyDirection;
+  vec2 skyUV = skyCoordinates(skyDirection);
+  vec2 skyDx = dFdx(skyUV * STAR_GRID);
+  vec2 skyDy = dFdy(skyUV * STAR_GRID);
+  float skyArea = abs(dot(ray, cross(dFdx(ray), dFdy(ray)))) * (STAR_GRID.x * STAR_GRID.y / (4.0 * PI));
+  vec3 sky = path.reachesSky ? distantSky(skyDirection, skyUV, skyDx, skyDy, skyArea) : vec3(0.0);
   vec3 radiance = frontLight.rgb + (1.0 - frontLight.a) * (rearLight.rgb + (1.0 - rearLight.a) * sky);
   // Square-root encoding retains dark values on portable RGBA8 targets.
   gl_FragColor = vec4(sqrt(clamp(radiance * .125, 0.0, 1.0)), 1.0);

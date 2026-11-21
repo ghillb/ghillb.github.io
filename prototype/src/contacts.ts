@@ -16,7 +16,7 @@ export const hologramColor = "#ffae76";
 
 export const cometContact: Contact = {
   id: "contact",
-  name: "Contact",
+  name: "Messenger",
   href: "mailto:gero.hillebrandt@pm.me",
   size: .19,
 };

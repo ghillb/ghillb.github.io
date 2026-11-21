@@ -9,24 +9,24 @@
     <link rel="icon" type="image/png" href="/src/favicon.png">
   </head>
   <body>
-    <main class="observatory" aria-labelledby="site-title">
+    <main class="observatory" aria-label="Gero Hillebrandt">
       <div class="starfield" aria-hidden="true"></div>
       <div id="scene" class="scene" aria-hidden="true"></div>
       <div class="atmosphere" aria-hidden="true"></div>
       <div class="hud-frame" aria-hidden="true"></div>
 
       <header class="top-hud">
-        <div class="identity">
-          <span class="identity-mark" aria-hidden="true"></span>
-          <div class="identity-text">
-            <p>Orbit archive</p>
-            <h1 id="site-title">Gero Hillebrandt</h1>
-          </div>
-        </div>
-        <div class="flight-controls" aria-label="View controls">
-          <button type="button" id="motion" class="hud-button" hidden><span class="pause-icon" aria-hidden="true"></span><span id="motion-label">Pause</span></button>
-          <button type="button" id="reset" class="hud-button" hidden>Reset view</button>
-          <button type="button" id="contacts-toggle" class="hud-button" aria-expanded="false" aria-controls="contacts-list">Contacts</button>
+        <span class="identity-mark" aria-hidden="true"></span>
+        <div class="flight-controls" role="group" aria-label="View controls">
+          <button type="button" id="motion" class="hud-button" aria-label="Pause orbital motion" title="Pause orbital motion" hidden>
+            <span class="pause-icon" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="reset" class="hud-button" aria-label="Reset view" title="Reset view" hidden>
+            <span class="reset-icon" aria-hidden="true">↺</span>
+          </button>
+          <button type="button" id="contacts-toggle" class="hud-button" aria-label="Contacts" title="Contacts" aria-expanded="false" aria-controls="contacts-list">
+            <span class="link-icon" aria-hidden="true"></span>
+          </button>
         </div>
       </header>
 
@@ -36,18 +36,29 @@
         <ul id="contact-links"></ul>
       </nav>
 
-      <select id="disk-style" class="hud-button disk-style" aria-label="Accretion disk style" hidden>
-        <option value="classic">Classic disks</option>
-        <option value="tidal">Tidal disks</option>
-      </select>
-
-      <p id="flight-hint" class="flight-hint" hidden>
-        <span class="orbit-icon" aria-hidden="true"></span>
-        <span><span class="desktop-hint">Drag to orbit · Scroll to zoom · </span>Select a contact</span>
-      </p>
+      <div id="flight-hud" class="flight-hud" hidden>
+        <p class="flight-hint">
+          <span class="orbit-icon" aria-hidden="true"></span>
+          <span><span class="desktop-hint">Drag to orbit · Scroll to zoom · </span>Select a contact</span>
+        </p>
+        <div class="flight-settings" role="group" aria-label="Rendering settings">
+          <span class="flight-select">
+            <select id="disk-style" aria-label="Accretion disk style">
+              <option value="classic">Spiral disks</option>
+              <option value="tidal">Classic disks</option>
+            </select>
+          </span>
+          <span class="flight-select">
+            <select id="sky-style" aria-label="Star background style">
+              <option value="crisp">Crisp stars</option>
+              <option value="classic">Classic stars</option>
+            </select>
+          </span>
+        </div>
+      </div>
 
       <noscript>
-        <p class="noscript">The orbit needs JavaScript. <a href="https://gerohillebrandt.de/archives/">Read the writing archive</a>, <a href="https://github.com/ghillb">browse the projects</a>, or <a href="mailto:gero.hillebrandt@pm.me">get in touch</a>.</p>
+        <p class="noscript">The orbit needs JavaScript. <a href="https://gerohillebrandt.de/archives/">Read the writing archive</a>, <a href="https://github.com/ghillb">browse the projects</a>, or <a href="mailto:gero.hillebrandt@pm.me" target="_blank" rel="noopener noreferrer">get in touch</a>.</p>
       </noscript>
     </main>
 

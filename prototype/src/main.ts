@@ -17,10 +17,10 @@ const contactsList = element("#contacts-list");
 const contactLinks = element("#contact-links");
 const contactsToggle = element<HTMLButtonElement>("#contacts-toggle");
 const motion = element<HTMLButtonElement>("#motion");
-const motionLabel = element("#motion-label");
 const reset = element<HTMLButtonElement>("#reset");
 const diskStyle = element<HTMLSelectElement>("#disk-style");
-const hint = element("#flight-hint");
+const skyStyle = element<HTMLSelectElement>("#sky-style");
+const flightHud = element("#flight-hud");
 const dialog = element<HTMLDialogElement>("#entry");
 const dialogClose = element<HTMLButtonElement>("#entry-close");
 const closeLabel = element("#entry-close-label");
@@ -55,15 +55,15 @@ function setAvailability(next: boolean) {
   observatory.classList.toggle("is-interactive", next);
   motion.hidden = !next;
   reset.hidden = !next;
-  diskStyle.hidden = !next;
-  hint.hidden = !next;
+  flightHud.hidden = !next;
   if (!next && !dialog.open) showContacts(true);
 }
 
 function updateMotion() {
+  const label = paused ? "Play orbital motion" : "Pause orbital motion";
   motion.dataset.paused = String(paused);
-  motionLabel.textContent = paused ? "Play" : "Pause";
-  motion.setAttribute("aria-label", paused ? "Play orbital motion" : "Pause orbital motion");
+  motion.title = label;
+  motion.setAttribute("aria-label", label);
   field?.setPaused(paused || dialog.open);
 }
 
@@ -105,12 +105,12 @@ function addContact(contact: Contact) {
         opener = link === item ? contactsToggle : target;
         openRoute(contact.id);
       });
-    } else if (contact.id === cometContact.id) {
-      link.setAttribute("aria-label", "Contact by email");
     } else {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.setAttribute("aria-label", `${contact.name} (opens in a new tab)`);
+      link.setAttribute("aria-label", contact.id === cometContact.id
+        ? `${contact.name} (email)`
+        : `${contact.name} (opens in a new tab)`);
     }
     link.addEventListener("pointerenter", () => highlightContact(contact.id));
     link.addEventListener("pointerleave", () => highlightContact(null));
@@ -149,6 +149,9 @@ motion.addEventListener("click", () => {
 reset.addEventListener("click", () => field?.reset());
 diskStyle.addEventListener("change", () => {
   diskStyle.value = field?.setDiskStyle(diskStyle.value === "tidal" ? "tidal" : "classic") ?? "classic";
+});
+skyStyle.addEventListener("change", () => {
+  skyStyle.value = field?.setSkyStyle(skyStyle.value === "classic" ? "classic" : "crisp") ?? "crisp";
 });
 motionPreference.addEventListener("change", (event) => {
   paused = event.matches;
@@ -258,13 +261,37 @@ window.addEventListener("keydown", (event) => {
 });
 
 async function initialize() {
+  const params = new URLSearchParams(location.search);
+  let fallback: string | undefined;
+  let webgpu: Awaited<ReturnType<typeof import("./webgpu-optics").createWebGpuOptics>> | undefined;
   try {
     const { createField } = await import("./field");
-    field = createField(scene, { targets: targetsById, paused: paused || dialog.open, onAvailability: setAvailability });
+    if (params.get("renderer") === "webgpu") {
+      try {
+        const { createWebGpuOptics } = await import("./webgpu-optics");
+        webgpu = await createWebGpuOptics(params.get("quality") === "high");
+        if (params.get("quality") === "high" && !webgpu.highQuality) {
+          fallback = "Standard quality is active because WebGPU is using a software adapter.";
+        }
+      } catch (error) {
+        fallback = "WebGPU unavailable. This run uses WebGL.";
+        console.warn(fallback, error);
+      }
+    }
+    field = createField(scene, { targets: targetsById, paused: paused || dialog.open, webgpu, onAvailability: setAvailability });
     diskStyle.value = "classic";
+    skyStyle.value = "crisp";
+    scene.dataset.renderer = webgpu?.kind ?? "webgl";
+    scene.dataset.quality = webgpu?.highQuality ? "high" : "standard";
+    if (fallback) scene.dataset.rendererFallback = fallback;
     setAvailability(true);
     highlightContact(null);
+    if (params.get("benchmark") === "1") {
+      const { showBenchmark } = await import("./benchmark");
+      showBenchmark(field.benchmark, scene.dataset.renderer, fallback);
+    }
   } catch (error) {
+    if (!field) webgpu?.dispose();
     setAvailability(false);
     if (import.meta.env.DEV) console.warn("The orbit could not start.", error);
   }

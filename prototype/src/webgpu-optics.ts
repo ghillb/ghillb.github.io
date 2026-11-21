@@ -1,0 +1,291 @@
+import { Quaternion, Vector2, Vector4 } from "three";
+import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
+import { gasProfiles, type DiskStyle } from "./gas";
+import { createDeflectionTable } from "./lensing";
+import { createOpticalView, lensFrustum, shouldResizeLens } from "./optical-view";
+import { createWebGpuGas } from "./webgpu-gas";
+import accretion from "./accretion.wgsl?raw";
+import optics from "./optics.wgsl?raw";
+
+function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCanvasElement, context: GPUCanvasContext, highQuality: boolean) {
+  const dragLensSize = highQuality ? 320 : 222;
+  function createDiskGas(style: DiskStyle, tick: number) {
+    const { layout } = gasProfiles[style];
+    const sized = highQuality
+      ? { particlesPerDisk: layout.particlesPerDisk * 4, angularCells: layout.angularCells * 2, radialCells: layout.radialCells * 2 }
+      : layout;
+    return createWebGpuGas(device, style, sized, tick);
+  }
+  let gas = createDiskGas("classic", 0);
+  const view = createOpticalView();
+  const drawingBuffer = new Vector2();
+  const lastOrientation = new Quaternion(0, 0, 0, 0);
+  const previousPrimary = new Vector4();
+  const previousSecondary = new Vector4();
+  const values = new Float32Array(60);
+  const frame = device.createBuffer({ size: values.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  const deflection = createDeflectionTable();
+  const { data, width } = deflection.texture.image;
+  const deflectionTexture = device.createTexture({
+    size: [width, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: deflectionTexture }, data as Uint8Array<ArrayBuffer>, { bytesPerRow: width * 4 }, [width, 1]);
+  deflection.texture.dispose();
+
+  const smoothSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+  const gasSampler = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "repeat" });
+  const accretionModule = device.createShaderModule({ label: "Schwarzschild optics and binary deflection", code: accretion });
+  const opticsModule = device.createShaderModule({ label: "Orbit archive postprocessing", code: optics });
+  const pipeline = (module: GPUShaderModule, entryPoint: string, formats: GPUTextureFormat[] = ["rgba8unorm"]) => device.createRenderPipeline({
+    label: entryPoint,
+    layout: "auto",
+    vertex: { module, entryPoint: "fullScreen" },
+    fragment: { module, entryPoint, targets: formats.map((target) => ({ format: target })) },
+  });
+  const lensPass = pipeline(accretionModule, "lens", ["rgba8unorm", "rgba8unorm"]);
+  const radiancePass = pipeline(accretionModule, "radiance");
+  const horizontalPass = pipeline(opticsModule, "horizontal");
+  const verticalPass = pipeline(opticsModule, "vertical");
+  const outputPass = pipeline(opticsModule, "output", [format]);
+  const lensBindings = device.createBindGroup({
+    layout: lensPass.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: frame } }],
+  });
+
+  function target(label: string, width: number, height: number) {
+    const texture = device.createTexture({
+      label, size: [width, height], format: "rgba8unorm",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    return { texture, view: texture.createView() };
+  }
+
+  let lenses: { major: ReturnType<typeof target>; minor: ReturnType<typeof target> } | undefined;
+  let images: { beauty: ReturnType<typeof target>; horizontal: ReturnType<typeof target>; bloom: ReturnType<typeof target> } | undefined;
+  let radianceBindings: GPUBindGroup;
+  let horizontalBindings: GPUBindGroup;
+  let verticalBindings: GPUBindGroup;
+  let outputBindings: GPUBindGroup;
+  let lensWidth = 0;
+  let imageWidth = 0;
+  let imageHeight = 0;
+  let lastTime = -1;
+  let classicSky = false;
+
+  function bindRadiance() {
+    if (!lenses) return;
+    radianceBindings = device.createBindGroup({
+      layout: radiancePass.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: frame } },
+        { binding: 1, resource: lenses.major.view },
+        { binding: 2, resource: lenses.minor.view },
+        { binding: 3, resource: gas.emissionView },
+        { binding: 4, resource: deflectionTexture.createView() },
+        { binding: 5, resource: gasSampler },
+        { binding: 6, resource: smoothSampler },
+      ],
+    });
+  }
+
+  function opticsBindings(pass: GPURenderPipeline, image: GPUTextureView, bloom?: GPUTextureView) {
+    const entries: GPUBindGroupEntry[] = [
+      { binding: 0, resource: image },
+      { binding: 2, resource: smoothSampler },
+    ];
+    if (bloom) entries.push({ binding: 1, resource: bloom });
+    return device.createBindGroup({ layout: pass.getBindGroupLayout(0), entries });
+  }
+
+  function resizeLens(size: number) {
+    lenses?.major.texture.destroy();
+    lenses?.minor.texture.destroy();
+    lenses = { major: target("Primary lens", size, size), minor: target("Secondary lens", size, size) };
+    lensWidth = size;
+    bindRadiance();
+  }
+
+  function resizeImage(width: number, height: number) {
+    images?.beauty.texture.destroy();
+    images?.horizontal.texture.destroy();
+    images?.bloom.texture.destroy();
+    const bloomWidth = Math.max(1, Math.round(width / 4));
+    const bloomHeight = Math.max(1, Math.round(height / 4));
+    images = {
+      beauty: target("Binary radiance", width, height),
+      horizontal: target("Horizontal bloom", bloomWidth, bloomHeight),
+      bloom: target("Bloom", bloomWidth, bloomHeight),
+    };
+    horizontalBindings = opticsBindings(horizontalPass, images.beauty.view);
+    verticalBindings = opticsBindings(verticalPass, images.horizontal.view);
+    outputBindings = opticsBindings(outputPass, images.beauty.view, images.bloom.view);
+    imageWidth = width;
+    imageHeight = height;
+  }
+
+  function draw(encoder: GPUCommandEncoder, pass: GPURenderPipeline, bindings: GPUBindGroup, ...outputs: GPUTextureView[]) {
+    const render = encoder.beginRenderPass({
+      colorAttachments: outputs.map((view) => ({ view, loadOp: "clear", storeOp: "store" })),
+    });
+    render.setPipeline(pass);
+    render.setBindGroup(0, bindings);
+    render.draw(3);
+    render.end();
+  }
+
+  function writeFrame() {
+    const { primary: primaryDisk, secondary: secondaryDisk, tidal } = gas.profile;
+    const matrix = view.viewToSystem.elements;
+    values.set(matrix.slice(0, 3), 0);
+    values.set(matrix.slice(3, 6), 4);
+    values.set(matrix.slice(6, 9), 8);
+    view.observer.toArray(values, 12);
+    values.set([view.frustum.x, view.frustum.y, lensFrustum, lensFrustum], 16);
+    view.primaryFrame.toArray(values, 20);
+    view.secondaryFrame.toArray(values, 24);
+    view.primaryLens.toArray(values, 28);
+    view.secondaryLens.toArray(values, 32);
+    primaryDisk.x.toArray(values, 36);
+    values[39] = primaryDisk.outer;
+    primaryDisk.y.toArray(values, 40);
+    secondaryDisk.x.toArray(values, 44);
+    values[47] = secondaryDisk.outer;
+    secondaryDisk.y.toArray(values, 48);
+    deflection.domain.toArray(values, 52);
+    values[56] = view.secondaryNear ? 1 : 0;
+    values[57] = Number(tidal);
+    values[58] = Number(classicSky);
+    device.queue.writeBuffer(frame, 0, values);
+  }
+
+  function invalidate() {
+    lastOrientation.set(0, 0, 0, 0);
+    lastTime = -1;
+  }
+
+  return {
+    kind: "webgpu" as const,
+    canvas, device, dragLensSize, highQuality,
+    get gas() { return gas; },
+    modules: [accretionModule, opticsModule, gas.module],
+    setClassicSky(classic: boolean) {
+      classicSky = classic;
+      lastTime = -1;
+    },
+    setDiskStyle(style: DiskStyle, tick: number) {
+      const next = createDiskGas(style, tick);
+      const previous = gas;
+      gas = next;
+      bindRadiance();
+      invalidate();
+      previous.dispose();
+    },
+    render(
+      renderer: WebGLRenderer, camera: PerspectiveCamera, system: Group,
+      primary: Vector3, secondary: Vector3, time: number, moving: boolean, compact: boolean, beautyScale = 1,
+    ) {
+      const { primary: primaryDisk, secondary: secondaryDisk } = gas.profile;
+      renderer.getDrawingBufferSize(drawingBuffer);
+      if (canvas.width !== drawingBuffer.x || canvas.height !== drawingBuffer.y) {
+        canvas.width = drawingBuffer.x;
+        canvas.height = drawingBuffer.y;
+      }
+      view.update(camera, system, primary, secondary, primaryDisk.horizon, secondaryDisk.horizon);
+      const mapWidth = moving ? dragLensSize : view.lensSize(drawingBuffer.x, false, compact);
+      const sizeChanged = shouldResizeLens(lensWidth, mapWidth, moving);
+      const lensStale = sizeChanged || !lastOrientation.equals(view.orientation);
+      if (sizeChanged) resizeLens(mapWidth);
+      if (lensStale) {
+        lastOrientation.copy(view.orientation);
+        view.updateOrientation();
+      }
+
+      const width = Math.max(1, Math.round(drawingBuffer.x * beautyScale));
+      const height = Math.max(1, Math.round(drawingBuffer.y * beautyScale));
+      const imageStale = imageWidth !== width || imageHeight !== height;
+      if (imageStale) resizeImage(width, height);
+      if (!images || !lenses) return;
+
+      const encoder = device.createCommandEncoder();
+      gas.record(encoder);
+      if (lensStale || imageStale || time !== lastTime || !previousPrimary.equals(view.primaryFrame) || !previousSecondary.equals(view.secondaryFrame)) {
+        writeFrame();
+        previousPrimary.copy(view.primaryFrame);
+        previousSecondary.copy(view.secondaryFrame);
+        lastTime = time;
+        if (lensStale) draw(encoder, lensPass, lensBindings, lenses.major.view, lenses.minor.view);
+        draw(encoder, radiancePass, radianceBindings, images.beauty.view);
+        draw(encoder, horizontalPass, horizontalBindings, images.horizontal.view);
+        draw(encoder, verticalPass, verticalBindings, images.bloom.view);
+      }
+      draw(encoder, outputPass, outputBindings, context.getCurrentTexture().createView());
+      device.queue.submit([encoder.finish()]);
+    },
+    fadeGuide(material: LineBasicMaterial) {
+      // The Three.js overlay is a separate WebGL canvas. Mask its guides
+      // around the visible disk footprints without a GPU-to-CPU readback.
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uGuideSize = { value: drawingBuffer };
+        shader.uniforms.uGuideMajor = { value: view.primaryFrame };
+        shader.uniforms.uGuideMinor = { value: view.secondaryFrame };
+        shader.fragmentShader = `
+          uniform vec2 uGuideSize;
+          uniform vec4 uGuideMajor;
+          uniform vec4 uGuideMinor;
+          float diskGuideMask(vec2 screen, vec4 image) {
+            return smoothstep(.36, .63, length((screen - image.xy) / max(image.zw, vec2(.0001))));
+          }
+        ` + shader.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `vec2 screen = gl_FragCoord.xy / uGuideSize * 2.0 - 1.0;
+           diffuseColor.a *= diskGuideMask(screen, uGuideMajor) * diskGuideMask(screen, uGuideMinor);
+           #include <opaque_fragment>`,
+        );
+      };
+    },
+    invalidate,
+    async finish() { await device.queue.onSubmittedWorkDone(); },
+    dispose() {
+      frame.destroy();
+      deflectionTexture.destroy();
+      gas.dispose();
+      lenses?.major.texture.destroy();
+      lenses?.minor.texture.destroy();
+      images?.beauty.texture.destroy();
+      images?.horizontal.texture.destroy();
+      images?.bloom.texture.destroy();
+      context.unconfigure();
+      canvas.remove();
+      device.destroy();
+    },
+  };
+}
+
+export async function createWebGpuOptics(requestHighQuality = false) {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "low-power" });
+  if (!adapter) throw new Error("No WebGPU adapter is available in this browser.");
+  const canvas = document.createElement("canvas");
+  canvas.className = "webgpu-scene";
+  const context = canvas.getContext("webgpu");
+  if (!context) throw new Error("This browser did not create a WebGPU canvas.");
+  const device = await adapter.requestDevice();
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format, alphaMode: "opaque", colorSpace: "srgb" });
+
+  device.pushErrorScope("validation");
+  try {
+    const optics = initialise(device, format, canvas, context, requestHighQuality && !adapter.info.isFallbackAdapter);
+    const compilation = await Promise.all(optics.modules.map((shader) => shader.getCompilationInfo()));
+    const validation = await device.popErrorScope();
+    const errors = compilation.flatMap((shader) => shader.messages.filter((message) => message.type === "error"));
+    if (errors.length) throw new Error(errors.map((error) => error.message).join("\n"));
+    if (validation) throw new Error(validation.message);
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    return { ...optics, adapter: { vendor, architecture, description, isFallbackAdapter } };
+  } catch (error) {
+    context.unconfigure();
+    device.destroy();
+    throw error;
+  }
+}

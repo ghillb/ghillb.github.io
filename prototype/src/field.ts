@@ -1,7 +1,7 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial,
   Line, LineSegments, Material, MathUtils, Mesh, PerspectiveCamera, Points, PointsMaterial,
-  Quaternion, Scene, Vector3, WebGLRenderer,
+  Quaternion, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
@@ -9,10 +9,15 @@ import { createSimulation, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
 import type { DiskStyle } from "./gas";
 import { createComet } from "./comet";
+import { summarize, type BenchmarkResult } from "./benchmark";
+import type { createWebGpuOptics } from "./webgpu-optics";
+
+type WebGpuOptics = Awaited<ReturnType<typeof createWebGpuOptics>>;
 
 interface FieldOptions {
   targets: Map<string, HTMLAnchorElement>;
   paused: boolean;
+  webgpu?: WebGpuOptics;
   onAvailability: (available: boolean) => void;
 }
 
@@ -64,7 +69,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const camera = new PerspectiveCamera(41, 1, 0.1, 92);
   const system = new Group();
   const compact = host.clientWidth < 680;
-  const hole = createBlackHole();
+  const webgpu = options.webgpu;
+  const hole = webgpu ?? createBlackHole();
+  if (webgpu) host.append(webgpu.canvas);
   const simulation = createSimulation(contacts);
   const comet = createComet();
   system.add(comet.group);
@@ -130,8 +137,11 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   let previousFrame: number | null = null;
   let raf = 0;
   let paused = options.paused;
+  let benchmarking = false;
   let diskStyle: DiskStyle = "classic";
   host.dataset.diskStyle = diskStyle;
+  let skyStyle: "crisp" | "classic" = "crisp";
+  host.dataset.skyStyle = skyStyle;
   let available = true;
   let narrow = 0;
   let width = 0;
@@ -230,12 +240,12 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     }
   }
 
-  function renderFrame(now: number) {
+  function renderFrame(now: number, benchmarkDrag?: boolean) {
     raf = 0;
     const elapsed = previousFrame === null ? 0 : now - previousFrame;
     previousFrame = now;
-    if (!paused) {
-      updateResolution(elapsed);
+    if (!paused || benchmarking) {
+      if (!benchmarking) updateResolution(elapsed);
       remaining += Math.min(elapsed / 1000, .085) * .72;
       while (remaining >= simulationStep) {
         hole.gas.step(simulation.tick);
@@ -277,14 +287,14 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     comet.draw(displayScale, height * renderer.getPixelRatio(), time);
     system.updateMatrixWorld(true);
     renderer.clear();
-    hole.render(renderer, camera, system, major, minor, time, activePointer !== null, compact, paused ? 1 : beautyScale);
+    hole.render(renderer, camera, system, major, minor, time, benchmarkDrag ?? (activePointer !== null), compact, paused || benchmarking ? 1 : beautyScale);
     renderer.render(scene, camera);
     positionTargets();
     if (!paused) schedule();
   }
 
   function schedule() {
-    if (!raf && available && !document.hidden) raf = requestAnimationFrame(renderFrame);
+    if (!raf && available && !benchmarking && !document.hidden) raf = requestAnimationFrame(renderFrame);
   }
 
   function suspend() {
@@ -301,7 +311,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }
 
   function setDiskStyle(next: DiskStyle) {
-    if (next === diskStyle || !available) return diskStyle;
+    if (next === diskStyle || benchmarking || !available) return diskStyle;
     hole.setDiskStyle(next, simulation.tick);
     diskStyle = next;
     host.dataset.diskStyle = next;
@@ -309,6 +319,15 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     nextGasImage = simulation.time;
     schedule();
     return diskStyle;
+  }
+
+  function setSkyStyle(next: "crisp" | "classic") {
+    if (next === skyStyle || benchmarking || !available) return skyStyle;
+    hole.setClassicSky(next === "classic");
+    skyStyle = next;
+    host.dataset.skyStyle = next;
+    schedule();
+    return skyStyle;
   }
 
   function reset() {
@@ -335,8 +354,75 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const events = new AbortController();
   const listen = { signal: events.signal };
 
+  async function benchmark(): Promise<BenchmarkResult> {
+    if (benchmarking) throw new Error("A benchmark is already running.");
+    const gl = renderer.getContext();
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    const drawingBuffer = renderer.getDrawingBufferSize(new Vector2());
+    const adapter = webgpu
+      ? [webgpu.adapter.vendor, webgpu.adapter.architecture, webgpu.adapter.description].filter(Boolean).join(" ") || "WebGPU adapter"
+      : debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : "WebGL renderer";
+    const software = webgpu?.adapter.isFallbackAdapter ? " (software)" : "";
+    const gasLayout = hole.gas.layout;
+    const samples = 48;
+    const warmup = 12;
+    const yaw = new Vector3(0, 1, 0);
+    const pitch = new Vector3(1, 0, 0);
+    const yawRotation = new Quaternion();
+    const pitchRotation = new Quaternion();
+
+    async function repeat(dragging: boolean) {
+      const timings: number[] = [];
+      reset();
+      previousFrame = 0;
+      for (let index = 0; index < warmup + samples; index++) {
+        await new Promise<number>(requestAnimationFrame);
+        if (events.signal.aborted || !available) throw new Error("Renderer stopped during the benchmark.");
+        if (renderer.domElement.width !== drawingBuffer.x || renderer.domElement.height !== drawingBuffer.y) {
+          throw new Error("Viewport changed during the benchmark. Run it again at a fixed size.");
+        }
+        if (dragging) {
+          const phase = index * .045;
+          yawRotation.setFromAxisAngle(yaw, Math.sin(phase) * .76);
+          pitchRotation.setFromAxisAngle(pitch, Math.cos(phase) * .27);
+          system.quaternion.copy(yawRotation).premultiply(pitchRotation);
+        }
+        const start = performance.now();
+        renderFrame((index + 1) * (1000 / 60), dragging);
+        gl.finish();
+        if (webgpu) await webgpu.finish();
+        if (index >= warmup) timings.push(performance.now() - start);
+      }
+      return summarize(timings);
+    }
+
+    benchmarking = true;
+    suspend();
+    try {
+      const steady = await repeat(false);
+      const drag = await repeat(true);
+      return {
+        backend: webgpu?.kind ?? "webgl",
+        adapter: adapter + software,
+        width: drawingBuffer.x,
+        height: drawingBuffer.y,
+        tracers: gasLayout.particlesPerDisk * 2,
+        gasGrid: [gasLayout.angularCells, gasLayout.radialCells],
+        dragLensSize: webgpu?.dragLensSize ?? 222,
+        samples,
+        steady,
+        drag,
+      };
+    } finally {
+      benchmarking = false;
+      previousFrame = null;
+      if (!events.signal.aborted) reset();
+    }
+  }
+
+
   host.addEventListener("pointerdown", (event) => {
-    if (!available || activePointer || event.button !== 0) return;
+    if (!available || benchmarking || activePointer || event.button !== 0) return;
     activePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
     host.setPointerCapture(event.pointerId);
   }, listen);
@@ -363,7 +449,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }, listen);
 
   host.addEventListener("wheel", (event) => {
-    if (!available || event.ctrlKey || event.metaKey) return;
+    if (!available || benchmarking || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const distance = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
     zoom = MathUtils.clamp(zoom * Math.exp(-distance * 0.001), 0.77, 2.0);
@@ -393,6 +479,13 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   refreshPrediction();
   seedTrails();
+  webgpu?.device.lost.then(({ reason, message }) => {
+    if (reason === "destroyed" || events.signal.aborted) return;
+    available = false;
+    suspend();
+    options.onAvailability(false);
+    console.warn("The experimental WebGPU renderer stopped. Reload with ?renderer=webgl.", message);
+  });
   const observer = new ResizeObserver(resize);
   observer.observe(host);
   resize();
@@ -416,5 +509,5 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.domElement.remove();
   }
 
-  return { setPaused, setDiskStyle, reset, highlight, dispose };
+  return { setPaused, setDiskStyle, setSkyStyle, reset, highlight, dispose, benchmark };
 }

@@ -65,6 +65,7 @@ export function createBlackHole() {
     uSecondary: { value: view.secondaryFrame },
     uSecondaryNear: { value: 0 },
     uTidalDisk: { value: 0 },
+    uClassicSky: { value: 0 },
   };
   const screen = new Scene();
   const screenCamera = new Camera();
@@ -107,6 +108,10 @@ export function createBlackHole() {
 
   return {
     get gas() { return gas; },
+    setClassicSky(classic: boolean) {
+      uniforms.uClassicSky.value = Number(classic);
+      lastTime = -1;
+    },
     setDiskStyle(style: DiskStyle, tick: number) {
       const next = createGas(style, undefined, tick);
       const previous = gas;
