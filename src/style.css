@@ -96,19 +96,6 @@ h1, h2, p { margin: 0; }
     repeating-linear-gradient(transparent 0 17px, var(--rail) 17px 18px) left center / 6px 100% no-repeat,
     repeating-linear-gradient(transparent 0 17px, var(--rail) 17px 18px) right center / 6px 100% no-repeat;
 }
-.observatory:not(.is-interactive)::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  top: 50%;
-  left: 50%;
-  width: min(69vw, 690px);
-  aspect-ratio: 2.2;
-  transform: translate(-50%, -50%) rotate(-18deg);
-  background: radial-gradient(ellipse, #100b10 0% 14%, #da542ba6 24%, #9237157f 40%, transparent 68%);
-  filter: blur(9px);
-}
-
 .top-hud {
   position: absolute;
   top: max(34px, calc(env(safe-area-inset-top) + 15px));
