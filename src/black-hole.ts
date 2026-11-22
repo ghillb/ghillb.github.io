@@ -109,6 +109,7 @@ export function createBlackHole() {
   }
 
   return {
+    view,
     get gas() { return gas; },
     setClassicSky(classic: boolean) {
       uniforms.uClassicSky.value = Number(classic);

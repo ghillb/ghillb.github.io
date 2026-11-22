@@ -64,7 +64,7 @@ function page(path: string, title: string, body: string, post?: PostDetails) {
 </head>
 <body>
   <nav aria-label="Site navigation">
-    <a href="/">Orbit</a> <a href="/archives/">The Archive</a> <a href="/tags/">Tags</a>
+    <a href="/">Orbit</a> <a href="/archives/">Archive</a> <a href="/tags/">Tags</a>
   </nav>
   <main>
     ${body}
@@ -91,7 +91,7 @@ for (const { post, html } of articles) {
 }
 
 const tags = [...new Set(archiveIndex.flatMap((post) => post.tags))].sort();
-await page("/archives/", "The Archive", `<h1>The Archive</h1>${postLinks(archiveIndex)}`);
+await page("/archives/", "Archive", `<h1>Archive</h1>${postLinks(archiveIndex)}`);
 await page("/tags/", "Tags", `<h1>Tags</h1><ul class="tags">${tags.map((tag) =>
   `<li><a href="${tagPath(tag)}">${tag}</a></li>`,
 ).join(" ")}</ul>`);
@@ -104,7 +104,7 @@ for (const path of ["/posts/", "/categories/", "/search/"]) {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>The Archive — ${feedTitle}</title>
+  <title>Archive — ${feedTitle}</title>
   <link rel="canonical" href="${origin}/archives/">
   <meta http-equiv="refresh" content="0; url=/archives/">
 </head>

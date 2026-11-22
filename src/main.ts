@@ -229,7 +229,7 @@ function routeChanged() {
   closeLabel.textContent = post ? "Back" : "Close";
   date.textContent = post?.date ?? "";
   date.hidden = !post;
-  title.textContent = post?.title ?? "The Archive";
+  title.textContent = post?.title ?? "Archive";
   archivePosts.hidden = !!post;
   text.hidden = !post;
   text.replaceChildren();
@@ -243,7 +243,7 @@ function routeChanged() {
   scroller.scrollTop = 0;
   const focus = post ? title : postLinks.get(previous) ?? title;
   focus.focus({ preventScroll: true });
-  document.title = `${post?.name ?? "The Archive"} — Gero Hillebrandt`;
+  document.title = `${post?.name ?? "Archive"} — Gero Hillebrandt`;
   updateMotion();
   highlightContact(null);
 }
@@ -295,7 +295,7 @@ async function initialize() {
     }
     field = createField(scene, {
       targets: targetsById, paused: paused || dialog.open, webgpu, onAvailability: setAvailability,
-      onMergerStart() {
+      onPlay() {
         paused = false;
         updateMotion();
       },

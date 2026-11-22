@@ -2,7 +2,7 @@
 
 Personal website with an interactive Three.js binary black hole and a writing archive. The site uses Vite and Bun and is hosted on GitHub Pages.
 
-Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary.
+Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary. Hover over or tap a black hole for simulation details, or the orbiting astronaut for Gero’s bio. Drag to pull the astronaut, then release to let him coast under gravity. Reset restores his starting orbit.
 
 ## Development
 

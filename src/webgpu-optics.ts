@@ -171,7 +171,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
 
   return {
     kind: "webgpu" as const,
-    canvas, device, dragLensSize, highQuality,
+    canvas, device, dragLensSize, highQuality, view,
     get gas() { return gas; },
     modules: [accretionModule, opticsModule, gas.module],
     setClassicSky(classic: boolean) {

@@ -256,6 +256,71 @@ h1, h2, p { margin: 0; }
   letter-spacing: .16em;
 }
 
+.scene-inspection {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.observatory:not(.is-interactive) .scene-inspection { visibility: hidden; }
+.inspection-target {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--inspection-size, 44px);
+  height: var(--inspection-size, 44px);
+  margin: calc(var(--inspection-size, 44px) / -2);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  cursor: help;
+  -webkit-tap-highlight-color: transparent;
+}
+.astronaut-target { cursor: grab; }
+.astronaut-target:active { cursor: grabbing; }
+.inspection-target::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 9px);
+  left: calc(50% - 9px);
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  color: #fac18e;
+}
+.inspection-target[aria-describedby]::before { opacity: 1; }
+.inspection-readout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  padding: 8px 10px;
+  border: 1px solid #aa71469f;
+  border-radius: 2px;
+  background: linear-gradient(140deg, #27160ff7, #150d09fa);
+  box-shadow: 0 4px 20px #0009;
+  color: #f6dec7;
+}
+.inspection-readout::before {
+  content: "";
+  position: absolute;
+  left: var(--connector-x);
+  bottom: 100%;
+  width: 1px;
+  height: var(--connector-length);
+  background: #ecab74ac;
+}
+.inspection-readout[data-side="above"]::before { inset-block: 100% auto; }
+.inspection-readout h2 { margin-bottom: 5px; font-size: .88rem; font-weight: 600; }
+.inspection-readout h2 img { margin-inline-start: .3em; vertical-align: -.18em; }
+.inspection-readout p { color: #e4cbb3; font-size: .8rem; line-height: 1.45; }
+.inspection-readout dl { margin: 0; font: .69rem/1.5 var(--mono); }
+.inspection-readout dl div { display: flex; justify-content: space-between; gap: 8px; }
+.inspection-readout dt { color: #c9aa8e; }
+.inspection-readout dd { margin: 0; color: #ffcc9b; white-space: nowrap; }
+
 .targets { z-index: 3; pointer-events: none; }
 .observatory:not(.is-interactive) .targets { visibility: hidden; }
 .target {
@@ -281,6 +346,9 @@ h1, h2, p { margin: 0; }
   position: absolute;
   inset: var(--locator-inset, 0px);
   opacity: .18;
+  transition: opacity .16s, filter .16s;
+}
+.target::before, .inspection-target::before {
   background:
     linear-gradient(currentColor, currentColor) left top / 7px 1px no-repeat,
     linear-gradient(currentColor, currentColor) left top / 1px 7px no-repeat,
@@ -290,7 +358,6 @@ h1, h2, p { margin: 0; }
     linear-gradient(currentColor, currentColor) left bottom / 1px 7px no-repeat,
     linear-gradient(currentColor, currentColor) right bottom / 7px 1px no-repeat,
     linear-gradient(currentColor, currentColor) right bottom / 1px 7px no-repeat;
-  transition: opacity .16s, filter .16s;
 }
 .target:hover::before, .target:focus-visible::before {
   opacity: 1;

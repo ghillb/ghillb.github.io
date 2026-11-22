@@ -12,6 +12,9 @@ import { createComet } from "./comet";
 import { createMerger } from "./merger";
 import { createMergerWaves } from "./merger-waves";
 import { createMergeControls } from "./merge-controls";
+import { createSceneDetails } from "./scene-details";
+import { astronautOrbit, createAstronaut } from "./astronaut";
+import { createAstronautFlight } from "./astronaut-flight";
 import { summarize, type BenchmarkResult } from "./benchmark";
 import type { createWebGpuOptics } from "./webgpu-optics";
 
@@ -22,7 +25,7 @@ interface FieldOptions {
   paused: boolean;
   webgpu?: WebGpuOptics;
   onAvailability: (available: boolean) => void;
-  onMergerStart: () => void;
+  onPlay: () => void;
 }
 
 const trailSize = 36;
@@ -78,7 +81,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   if (webgpu) host.append(webgpu.canvas);
   const merger = createMerger();
   const waves = createMergerWaves();
-  const simulation = createSimulation(contacts, merger.motion);
+  const simulation = createSimulation([...contacts, astronautOrbit], merger.motion);
+  const astronautParticle = simulation.particles[contacts.length];
+  const astronaut = createAstronaut();
   const prediction = createGravityStep(merger.motion);
   const comet = createComet(merger.motion);
   const events = new AbortController();
@@ -87,12 +92,13 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     if (!available || benchmarking || merger.started) return;
     merger.start(simulation.time);
     nextForecast = simulation.time;
-    options.onMergerStart();
+    options.onPlay();
   });
-  system.add(comet.group, waves.mesh);
+  const details = createSceneDetails(host, events.signal, schedule);
+  system.add(comet.group, waves.mesh, astronaut.group);
   renderer.domElement.setAttribute("aria-hidden", "true");
   webgpu?.canvas.setAttribute("aria-hidden", "true");
-  scene.add(system);
+  scene.add(system, astronaut.light, astronaut.fill);
 
   const trailColors = new Float32Array(trailSize * 3);
   const trailColor = new Color(hologramColor);
@@ -139,6 +145,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const cameraPoint = new Vector3();
   const point = new Vector3();
   const displayScale = new Vector3(1, 1, 1);
+  const flight = createAstronautFlight(host, astronautParticle, merger.motion, camera, system, displayScale);
+  system.add(flight.tether);
   const major = new Vector3();
   const minor = new Vector3();
   const pointers = new Map<number, { x: number; y: number; type: string }>();
@@ -173,7 +181,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     const aspect = width / height;
     narrow = MathUtils.clamp((1.26 - aspect) / 0.8, 0, 1);
     const worldWidth = Math.max(MathUtils.lerp(21.5, 16.4, narrow), aspect * 11.8);
-    displayScale.set(MathUtils.lerp(1, .68, narrow), MathUtils.lerp(.74, 1.14, narrow), .67);
+    displayScale.set(MathUtils.lerp(1, .68, narrow), MathUtils.lerp(.74, 1.14, narrow), 1);
     camera.aspect = aspect;
     camera.position.z = worldWidth / (2 * aspect * Math.tan(MathUtils.degToRad(camera.fov / 2)));
     camera.zoom = zoom;
@@ -271,7 +279,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       for (let step = 0; step < steps; step++) {
         hole.gas.step(simulation.tick, merger.started ? merger.gasMotion : undefined);
         comet.step(simulation.tick);
-        simulation.step();
+        simulation.step(flight.movement);
       }
       remaining -= steps * simulationStep;
     }
@@ -310,6 +318,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     minor.copy(simulation.minor).multiply(displayScale);
     waves.draw(age ?? 0, merger.phase, displayScale, mergerOptics?.primaryScale ?? 1);
     comet.draw(displayScale, height * renderer.getPixelRatio(), time);
+    astronaut.group.position.copy(astronautParticle.position).multiply(displayScale);
+    astronaut.draw(time);
+    flight.draw();
     system.updateMatrixWorld(true);
     renderer.clear();
     hole.render(
@@ -319,6 +330,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.render(scene, camera);
     positionTargets();
     controls.draw(age);
+    details.draw(hole.view, astronaut.group, camera, width, height);
     if (!paused || controls.holding) schedule();
   }
 
@@ -328,6 +340,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function suspend() {
     controls.cancel();
+    details.dismiss();
+    flight.cancel();
     cancelAnimationFrame(raf);
     raf = 0;
     previousFrame = null;
@@ -372,6 +386,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   function reset() {
     system.quaternion.identity();
     controls.cancel();
+    details.dismiss();
+    flight.reset();
     merger.reset();
     simulation.reset();
     hole.gas.reset();
@@ -465,8 +481,15 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     if (first && (first.type !== "touch" || event.pointerType !== "touch")) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
     host.setPointerCapture(event.pointerId);
-    if (first) controls.cancel();
-    else controls.press(event);
+    if (first) {
+      controls.cancel();
+      details.dismiss();
+      flight.cancel();
+    } else {
+      controls.press(event);
+      details.press(event);
+      if (details.isAstronaut(event.target)) flight.begin(event);
+    }
   }, listen);
 
   host.addEventListener("pointermove", (event) => {
@@ -475,7 +498,19 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
     const [first, second] = pointers.values();
-    if (!second && controls.suppressDrag(event, Math.hypot(dx, dy))) return;
+    const distance = Math.hypot(dx, dy);
+    const wasDragging = flight.dragging;
+    if (!second && flight.move(event)) {
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      if (!wasDragging && flight.dragging) {
+        details.dismiss();
+        options.onPlay();
+      }
+      schedule();
+      return;
+    }
+    if (!second && (controls.suppressDrag(event, distance) || details.suppressDrag(event, distance))) return;
     const initialDistance = first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
@@ -484,7 +519,6 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       if (initialDistance > 1 && distance > 1) updateZoom(zoom * distance / initialDistance);
       return;
     }
-    const distance = Math.hypot(dx, dy);
     if (distance === 0) return;
 
     // Accumulate each drag in view coordinates so it stays responsive past either pole.
@@ -496,11 +530,20 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function finishPointer(event: PointerEvent) {
     controls.release(event);
+    if (flight.release(event)) {
+      details.dismiss();
+    } else {
+      details.release(event);
+    }
     if (pointers.delete(event.pointerId)) schedule();
   }
   host.addEventListener("pointerup", finishPointer, listen);
   host.addEventListener("pointercancel", finishPointer, listen);
   host.addEventListener("lostpointercapture", finishPointer, listen);
+  window.addEventListener("blur", () => {
+    flight.cancel();
+    schedule();
+  }, listen);
 
   host.addEventListener("wheel", (event) => {
     if (!available || benchmarking || event.ctrlKey || event.metaKey) return;
@@ -545,6 +588,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     suspend();
     events.abort();
     controls.dispose();
+    details.dispose();
     waves.dispose();
     observer.disconnect();
     const geometries = new Set<BufferGeometry>();

@@ -1,7 +1,8 @@
 import { Vector3 } from "three";
-import type { OrbitalContact } from "./contacts";
 
 export const binarySeparation = 3.75;
+export const binaryInclination = .62;
+export const binaryTransverse = Math.sqrt(1 - binaryInclination ** 2);
 export const totalMass = 9.5;
 export const minorMass = totalMass * .37;
 export const majorMass = totalMass - minorMass;
@@ -17,6 +18,12 @@ export interface ParticleState {
   velocity: Vector3;
 }
 
+export interface ExternalAcceleration {
+  body: ParticleState;
+  addTo(state: ParticleState, acceleration: Vector3): void;
+  resolveDrift(state: ParticleState, start: Vector3, time: number): void;
+}
+
 // The return value is the fraction of the secondary that has joined the primary.
 export type BinaryMotion = (time: number, major: Vector3, minor: Vector3) => number;
 
@@ -27,8 +34,8 @@ export function binaryPhaseAt(time: number) {
 export function placeBinary(separation: number, phase: number, major: Vector3, minor: Vector3) {
   const x = separation * Math.cos(phase);
   const along = separation * Math.sin(phase);
-  const y = along * .62;
-  const z = along * Math.sqrt(1 - .62 ** 2);
+  const y = along * binaryInclination;
+  const z = along * binaryTransverse;
   major.set(x, y, z).multiplyScalar(-minorMass / totalMass);
   minor.set(x, y, z).multiplyScalar(majorMass / totalMass);
 }
@@ -48,8 +55,13 @@ function accelerationAt(point: Vector3, major: Vector3, minor: Vector3, force: V
   return force.addScaledVector(direction, minorMass * (1 - joined) / (minorDistance * Math.sqrt(minorDistance)));
 }
 
-function startingState(entry: OrbitalContact): ParticleState {
-  const { phase, radius, inclination } = entry;
+interface Orbit {
+  phase: number;
+  radius: number;
+  inclination: number;
+}
+
+function startingState({ phase, radius, inclination }: Orbit): ParticleState {
   const transverse = Math.sqrt(1 - inclination ** 2);
   const speed = Math.sqrt(totalMass / radius);
   return {
@@ -66,20 +78,30 @@ export function createGravityStep(motion = binaryAt) {
   const force = new Vector3();
   const direction = new Vector3();
 
+  const driftStart = new Vector3();
   let step = 0;
+  let time = 0;
   let joined = 0;
   let nextJoined = 0;
   // Velocity Verlet with the same moving centres for every tracer in this step.
   return {
-    prepare(time: number, interval: number) {
+    prepare(at: number, interval: number) {
+      time = at;
       step = interval;
       joined = motion(time, major, minor);
       nextJoined = motion(time + step, nextMajor, nextMinor);
     },
-    advance({ position, velocity }: ParticleState) {
-      velocity.addScaledVector(accelerationAt(position, major, minor, force, direction, joined), step * .5);
+    advance(state: ParticleState, external?: ExternalAcceleration) {
+      const { position, velocity } = state;
+      accelerationAt(position, major, minor, force, direction, joined);
+      external?.addTo(state, force);
+      velocity.addScaledVector(force, step * .5);
+      if (external) driftStart.copy(position);
       position.addScaledVector(velocity, step);
-      velocity.addScaledVector(accelerationAt(position, nextMajor, nextMinor, force, direction, nextJoined), step * .5);
+      external?.resolveDrift(state, driftStart, time);
+      accelerationAt(position, nextMajor, nextMinor, force, direction, nextJoined);
+      external?.addTo(state, force);
+      velocity.addScaledVector(force, step * .5);
     },
   };
 }
@@ -105,7 +127,7 @@ export function sampleOrbit(state: ParticleState, time: number, radius: number, 
   return points;
 }
 
-export function createSimulation(entries: readonly OrbitalContact[], motion = binaryAt) {
+export function createSimulation(entries: readonly Orbit[], motion = binaryAt) {
   const particles = entries.map(startingState);
   const major = new Vector3();
   const minor = new Vector3();
@@ -128,9 +150,11 @@ export function createSimulation(entries: readonly OrbitalContact[], motion = bi
     get tick() { return tick; },
     get time() { return tick * simulationStep; },
     reset,
-    step() {
+    step(external?: ExternalAcceleration) {
       gravity.prepare(tick * simulationStep, simulationStep);
-      for (const particle of particles) gravity.advance(particle);
+      for (const particle of particles) {
+        gravity.advance(particle, external?.body === particle ? external : undefined);
+      }
       tick++;
       motion(tick * simulationStep, major, minor);
     },
