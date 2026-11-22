@@ -4,11 +4,31 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="Discover Gero Hillebrandt’s writing, GitHub, and LinkedIn in an interactive map orbiting a binary black hole.">
+    <meta name="description" content="Gero Hillebrandt builds developer tools, automations, and apps. Explore his projects and writing through an interactive binary black hole simulation.">
     <link rel="canonical" href="https://gerohillebrandt.de/">
     <link rel="alternate" type="application/rss+xml" title="Gero Hillebrandt" href="/index.xml">
-    <title>Gero Hillebrandt — Orbit Archive</title>
+    <link rel="describedby" href="/llms.txt">
+    <title>Gero Hillebrandt — Developer Tools, Projects &amp; Writing</title>
     <link rel="icon" type="image/png" href="/favicon-orbit.png">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Gero Hillebrandt">
+    <meta property="og:title" content="Gero Hillebrandt — Developer Tools, Projects &amp; Writing">
+    <meta property="og:description" content="Gero Hillebrandt builds developer tools, automations, and apps. Explore his projects and writing through an interactive binary black hole simulation.">
+    <meta property="og:url" content="https://gerohillebrandt.de/">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Gero Hillebrandt",
+        "url": "https://gerohillebrandt.de/",
+        "publisher": {
+          "@type": "Person",
+          "name": "Gero Hillebrandt",
+          "url": "https://gerohillebrandt.de/",
+          "sameAs": ["https://github.com/ghillb", "https://www.linkedin.com/in/gerohillebrandt/"]
+        }
+      }
+    </script>
   </head>
   <body>
     <main class="observatory" aria-label="Gero Hillebrandt">
@@ -74,7 +94,11 @@
       </div>
 
       <noscript>
-        <p class="noscript">The orbit needs JavaScript. <a href="/archives/">Read the writing archive</a>, <a href="https://github.com/ghillb">browse the projects</a>, or <a href="mailto:gero.hillebrandt@pm.me" target="_blank" rel="noopener noreferrer">get in touch</a>.</p>
+        <section class="noscript">
+          <h1>Gero Hillebrandt</h1>
+          <p>I build developer tools, automations, and apps.</p>
+          <p><a href="/archives/">Read the Archives</a>, <a href="https://github.com/ghillb">browse my projects</a>, or <a href="mailto:gero.hillebrandt@pm.me" target="_blank" rel="noopener noreferrer">get in touch</a>.</p>
+        </section>
       </noscript>
     </main>
 
@@ -83,7 +107,7 @@
         <nav class="breadcrumbs" aria-label="Breadcrumb">
           <ol role="list">
             <li><a href="#" id="orbit-crumb">Orbit</a></li>
-            <li><a href="#archive" id="archive-crumb" hidden>Archive</a><span id="archive-current">Archive</span></li>
+            <li><a href="/archives/" id="archive-crumb" hidden>Archives</a><span id="archive-current">Archives</span></li>
             <li id="post-crumb" aria-current="page" hidden></li>
           </ol>
         </nav>
@@ -92,6 +116,7 @@
       <div class="entry-scroll" id="entry-scroll">
         <p class="entry-date" id="entry-date"></p>
         <h2 id="entry-title" tabindex="-1" autofocus></h2>
+        <a id="entry-standalone" class="entry-standalone" hidden>Standalone article</a>
         <ul id="archive-posts" class="archive-posts" aria-label="Blog posts"></ul>
         <div class="entry-text" id="entry-text"></div>
       </div>

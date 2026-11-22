@@ -1,6 +1,6 @@
 # gerohillebrandt.de
 
-Personal website with an interactive Three.js binary black hole and a writing archive. The site uses Vite and Bun and is hosted on GitHub Pages.
+Personal website with an interactive Three.js binary black hole and Gero’s writing in the Archives. The site uses Vite and Bun and is hosted on GitHub Pages.
 
 Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary. Hover over or tap a black hole for simulation details, or the orbiting astronaut for Gero’s bio. Drag to pull the astronaut, then release to let him coast under gravity. Reset restores his starting orbit. Use the orbiter lensing menu to switch between lensed and direct orbiters. Turn on time dilation in the bottom menu to see slower orbiter clocks and delayed motion during close approaches.
 
@@ -11,7 +11,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Run `bun run build` to build the complete static site in `dist/`. Run `bun run preview` after building to check the production archive, article URLs, and feed locally. WebGL is the default renderer. Its lensing pass uses the orbiters’ camera depths and splits Messenger’s trail into depth bands. Add `?renderer=webgpu` to try the experimental sky and disk renderer with the orbiters on a separate overlay.
+Run `bun run build` to build the complete static site in `dist/`. Run `bun run preview` after building to check the Archives, article URLs, and feed locally. WebGL is the default renderer. Its lensing pass uses the orbiters’ camera depths and splits Messenger’s trail into depth bands. Add `?renderer=webgpu` to try the experimental sky and disk renderer with the orbiters on a separate overlay.
 
 Orbiter time dilation combines the two holes’ Schwarzschild potentials with a speed-dependent clock rate, then approximates the near-horizon delay of outgoing light. It samples the existing trajectories for display and leaves the gravity integrator on its shared coordinate clock.
 
@@ -25,7 +25,7 @@ clang --target=wasm32 -msimd128 -O3 -ffp-contract=off -fno-math-errno -nostdlib 
 
 ## Writing
 
-Edit articles in `src/content/` and their metadata in `src/archive-index.ts`. The orbit HUD and the static archive share the same Markdown and dates. The build generates the archive, tag index, articles, feeds, and sitemap, and keeps the published article paths intact.
+Edit articles in `src/content/` and their metadata in `src/archive-index.ts`. The orbit HUD and the standalone Archives share the same Markdown and dates. Keep the published `path` when updating an existing article. The build generates the Archives, tag pages, feeds, and `sitemap.xml`. Each article has a standalone HTML page with a canonical URL, search and social metadata, and an `index.md` edition linked from `llms.txt`.
 
 ## Deployment
 

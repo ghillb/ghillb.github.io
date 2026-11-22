@@ -13,6 +13,7 @@ h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; margin: .5rem 0 1rem; 
 a { color: #ffb47d; text-underline-offset: .2em; }
 a:focus-visible { outline: 2px solid #ffb47d; outline-offset: 4px; }
 time { color: #cbb6a5; font-size: .87rem; }
+.byline { color: #cbb6a5; font-size: .87rem; margin-bottom: .5rem; }
 article { overflow-wrap: anywhere; }
 article img { display: block; width: auto; max-width: 100%; height: auto; margin: 1.5rem 0; border-radius: .25rem; }
 blockquote { margin: 1.25rem 0; padding: .1rem 1rem; border-left: 2px solid #ffb47d; background: #211811; }

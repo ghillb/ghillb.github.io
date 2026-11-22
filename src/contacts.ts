@@ -44,8 +44,8 @@ export const contacts: readonly OrbitalContact[] = [
   },
   {
     id: "archive",
-    name: "Archive",
-    href: "#archive",
+    name: "Archives",
+    href: "/archives/",
     shape: "compute",
     radius: 9.81,
     inclination: 0.90,

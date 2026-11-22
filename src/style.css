@@ -525,6 +525,7 @@ h1, h2, p { margin: 0; }
 }
 .archive-posts a:hover, .archive-posts a:focus-visible { color: var(--accent); background: #ffae760c; }
 .archive-posts .entry-date { margin: 0; white-space: nowrap; }
+.entry-standalone { display: inline-block; margin-top: .7rem; color: var(--accent); font: .75rem/1.4 var(--mono); text-underline-offset: 3px; }
 .entry-text { margin-top: 23px; font-size: 1rem; line-height: 1.63; color: #e7dacf; overflow-wrap: anywhere; }
 .entry-text p, .entry-text ol, .entry-text ul { margin: 0 0 13px; }
 .entry-text ol, .entry-text ul { padding-left: 22px; }

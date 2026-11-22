@@ -36,6 +36,10 @@ function tagPath(tag: string) {
   return `/tags/${tag.replaceAll(" ", "-")}/`;
 }
 
+function markdownPath(post: PostDetails) {
+  return `${post.path}index.md`;
+}
+
 function date(post: PostDetails) {
   return `<time datetime="${post.published}">${displayDate(post.published)}</time>`;
 }
@@ -46,25 +50,49 @@ function postLinks(posts: readonly PostDetails[]) {
   ).join("\n")}</ul>`;
 }
 
-function page(path: string, title: string, body: string, post?: PostDetails) {
-  const canonical = new URL(path, origin);
-  const cover = post ? `<meta property="og:image" content="${new URL(post.cover.src, origin)}">` : "";
+function page(path: string, title: string, summary: string, body: string, post?: PostDetails) {
+  const canonical = new URL(path, origin).href;
+  const pageTitle = `${title} — ${feedTitle}`;
+  const article = post && {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: post.title,
+    description: summary,
+    image: new URL(post.cover.src, origin).href,
+    datePublished: post.published,
+    author: { "@type": "Person", name: feedTitle, url: `${origin}/` },
+    mainEntityOfPage: canonical,
+    inLanguage: "en",
+  };
+  const articleMetadata = post && article ? `
+  <meta property="og:image" content="${escapeMarkup(article.image)}">
+  <meta property="og:image:alt" content="${escapeMarkup(post.cover.alt)}">
+  <meta property="article:published_time" content="${post.published}">
+  <meta property="article:author" content="${origin}/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="text/markdown" href="${markdownPath(post)}">
+  <script type="application/ld+json">${JSON.stringify(article).replaceAll("<", "\\u003c")}</script>` : "";
   return write(`${path}index.html`, `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="${escapeMarkup(post ? post.title : description)}">
-  <title>${escapeMarkup(title)} — ${feedTitle}</title>
+  <meta name="description" content="${escapeMarkup(summary)}">
+  <title>${escapeMarkup(pageTitle)}</title>
   <link rel="canonical" href="${canonical}">
   <link rel="icon" href="/favicon-orbit.png">
   <link rel="alternate" type="application/rss+xml" title="${feedTitle}" href="/index.xml">
+  <link rel="describedby" href="/llms.txt">
   <link rel="stylesheet" href="/reading.css">
-  ${cover}
+  <meta property="og:type" content="${post ? "article" : "website"}">
+  <meta property="og:site_name" content="${feedTitle}">
+  <meta property="og:title" content="${escapeMarkup(post?.title ?? pageTitle)}">
+  <meta property="og:description" content="${escapeMarkup(summary)}">
+  <meta property="og:url" content="${canonical}">${articleMetadata}
 </head>
 <body>
   <nav aria-label="Site navigation">
-    <a href="/">Orbit</a> <a href="/archives/">Archive</a> <a href="/tags/">Tags</a>
+    <a href="/">Orbit</a> <a href="/archives/">Archives</a> <a href="/tags/">Tags</a>
   </nav>
   <main>
     ${body}
@@ -74,29 +102,38 @@ function page(path: string, title: string, body: string, post?: PostDetails) {
 `);
 }
 
-const articles = await Promise.all(archiveIndex.map(async (post) => ({
-  post,
-  html: await markdown.parse(await readFile(`src/content/${post.id}.md`, "utf8"), { gfm: true }),
-})));
+const articles = await Promise.all(archiveIndex.map(async (post) => {
+  const source = await readFile(`src/content/${post.id}.md`, "utf8");
+  return { post, source, html: await markdown.parse(source, { gfm: true }) };
+}));
 
-for (const { post, html } of articles) {
-  await page(post.path, post.title, `<article>
-    ${date(post)}
+for (const { post, source, html } of articles) {
+  await page(post.path, post.title, post.description, `<article>
+    <p class="byline">${date(post)} · <a href="/">${feedTitle}</a></p>
     <h1>${escapeMarkup(post.title)}</h1>
     <p><a href="/#${post.id}">Read in orbit</a></p>
     <img src="${post.cover.src}" alt="${escapeMarkup(post.cover.alt)}">
     ${html}
-    <p class="tags">${post.tags.map((tag) => `<a rel="tag" href="${tagPath(tag)}">${tag}</a>`).join(" ")}</p>
+    <p class="tags">${post.tags.map((tag) => `<a rel="tag" href="${tagPath(tag)}">${escapeMarkup(tag)}</a>`).join(" ")}</p>
   </article>`, post);
+  await write(markdownPath(post), `# ${post.title}
+
+By ${feedTitle} · ${displayDate(post.published)}
+
+[Original article](${origin}${post.path})
+
+${source.trimEnd()}
+`);
 }
 
 const tags = [...new Set(archiveIndex.flatMap((post) => post.tags))].sort();
-await page("/archives/", "Archive", `<h1>Archive</h1>${postLinks(archiveIndex)}`);
-await page("/tags/", "Tags", `<h1>Tags</h1><ul class="tags">${tags.map((tag) =>
-  `<li><a href="${tagPath(tag)}">${tag}</a></li>`,
+await page("/archives/", "Archives", description, `<h1>Archives</h1><p>${description}</p>${postLinks(archiveIndex)}`);
+await page("/tags/", "Tags", "Browse Gero Hillebrandt’s writing by topic.", `<h1>Tags</h1><ul class="tags">${tags.map((tag) =>
+  `<li><a href="${tagPath(tag)}">${escapeMarkup(tag)}</a></li>`,
 ).join(" ")}</ul>`);
 for (const tag of tags) {
-  await page(tagPath(tag), tag, `<h1>${tag}</h1>${postLinks(archiveIndex.filter((post) => post.tags.includes(tag)))}`);
+  await page(tagPath(tag), tag, `Articles by ${feedTitle} tagged “${tag}”.`,
+    `<h1>${escapeMarkup(tag)}</h1>${postLinks(archiveIndex.filter((post) => post.tags.includes(tag)))}`);
 }
 
 for (const path of ["/posts/", "/categories/", "/search/"]) {
@@ -104,11 +141,11 @@ for (const path of ["/posts/", "/categories/", "/search/"]) {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Archive — ${feedTitle}</title>
+  <title>Archives — ${feedTitle}</title>
   <link rel="canonical" href="${origin}/archives/">
   <meta http-equiv="refresh" content="0; url=/archives/">
 </head>
-<body><a href="/archives/">Read the archive</a></body>
+<body><a href="/archives/">Read the Archives</a></body>
 </html>
 `);
 }
@@ -145,4 +182,20 @@ await write("sitemap.xml", `<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${paths.map((path) => `  <url><loc>${origin}${path}</loc></url>`).join("\n")}
 </urlset>
+`);
+
+await write("llms.txt", `# ${feedTitle}
+
+> Personal site for Gero Hillebrandt, who builds developer tools, automations, and apps. The Archives collect his writing.
+
+## Writing
+
+- [Archives](${origin}/archives/): Index of the canonical HTML articles.
+${archiveIndex.map((post) => `- [${post.title}](${origin}${markdownPath(post)}): ${post.description}`).join("\n")}
+
+## Optional
+
+- [Home](${origin}/): Interactive binary black hole simulation and links to Gero’s profiles.
+- [RSS feed](${origin}/index.xml): Published articles and updates.
+- [Sitemap](${origin}/sitemap.xml): Canonical HTML URLs.
 `);

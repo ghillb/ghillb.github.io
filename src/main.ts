@@ -35,6 +35,7 @@ const archiveCurrent = element("#archive-current");
 const postCrumb = element("#post-crumb");
 const date = element("#entry-date");
 const title = element("#entry-title");
+const standalone = element<HTMLAnchorElement>("#entry-standalone");
 const text = element("#entry-text");
 const scroller = element("#entry-scroll");
 const archivePosts = element("#archive-posts");
@@ -143,7 +144,7 @@ for (const post of posts) {
   name.textContent = post.title;
   published.className = "entry-date";
   published.textContent = post.date;
-  link.href = `#${post.id}`;
+  link.href = post.path;
   link.append(name, published);
   row.append(link);
   archivePosts.append(row);
@@ -238,7 +239,9 @@ function routeChanged() {
   closeLabel.textContent = post ? "Back" : "Close";
   date.textContent = post?.date ?? "";
   date.hidden = !post;
-  title.textContent = post?.title ?? "Archive";
+  title.textContent = post?.title ?? "Archives";
+  standalone.hidden = !post;
+  if (post) standalone.href = post.path;
   archivePosts.hidden = !!post;
   text.hidden = !post;
   text.replaceChildren();
@@ -252,7 +255,7 @@ function routeChanged() {
   scroller.scrollTop = 0;
   const focus = post ? title : postLinks.get(previous) ?? title;
   focus.focus({ preventScroll: true });
-  document.title = `${post?.name ?? "Archive"} — Gero Hillebrandt`;
+  document.title = `${post?.name ?? "Archives"} — Gero Hillebrandt`;
   updateMotion();
   highlightContact(null);
 }
