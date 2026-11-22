@@ -30,3 +30,9 @@ Edit articles in `src/content/` and their metadata in `src/archive-index.ts`. Th
 ## Deployment
 
 The GitHub Pages workflow builds and publishes `dist/` on pushes to `main`. Repository Pages settings hold the production domain, `gerohillebrandt.de`.
+
+## License
+
+The original site code is free to use and modify under the [MIT License](LICENSE). Keep the copyright and license notices when redistributing the code. If you reuse the project, a credit to Gero Hillebrandt and a link to [gerohillebrandt.de](https://gerohillebrandt.de/) are appreciated.
+
+Third-party assets carry their own license terms. See Microsoft's [Fluent astronaut emoji license](public/astronaut-emoji.LICENSE.txt).
