@@ -1,6 +1,6 @@
 import "@fontsource-variable/space-grotesk";
 import "./style.css";
-import { posts, type ArchivePost } from "./archive";
+import { posts } from "./archive";
 import { cometContact, contacts, type Contact } from "./contacts";
 import type { createField } from "./field";
 
@@ -201,14 +201,6 @@ function showParent(parent: "orbit" | "archive") {
   }
 }
 
-async function showPost(post: ArchivePost) {
-  const [{ marked }, { default: DOMPurify }] = await Promise.all([import("marked"), import("dompurify")]);
-  if (post.id !== currentRoute) return;
-  text.replaceChildren(DOMPurify.sanitize(marked.parse(post.body, { async: false, gfm: true }), {
-    RETURN_DOM_FRAGMENT: true,
-  }));
-}
-
 function routeChanged() {
   const hash = location.hash.slice(1);
   const post = posts.find(({ id }) => id === hash);
@@ -244,12 +236,7 @@ function routeChanged() {
   if (post) standalone.href = post.path;
   archivePosts.hidden = !!post;
   text.hidden = !post;
-  text.replaceChildren();
-  if (post) {
-    void showPost(post).catch(() => {
-      if (post.id === currentRoute) text.textContent = "This post could not load. Refresh to try again.";
-    });
-  }
+  text.innerHTML = post?.html ?? "";
   showContacts(false);
   if (!dialog.open) dialog.showModal();
   scroller.scrollTop = 0;

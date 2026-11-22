@@ -1,30 +1,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Marked, Renderer } from "marked";
 import { archiveIndex, displayDate, type PostDetails } from "../src/archive-index";
+import { escapeMarkup, renderArticle } from "./render-article";
 
 const origin = "https://gerohillebrandt.de";
 const feedTitle = "Gero Hillebrandt";
 const description = "Writing about software, machine learning, and personal projects.";
-
-function escapeMarkup(text: string) {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
-function safeLink(href: string) {
-  return ["http:", "https:", "mailto:"].includes(URL.parse(href, origin)?.protocol ?? "");
-}
-
-const renderer = new Renderer();
-renderer.html = ({ text }) => escapeMarkup(text);
-renderer.link = function (token) {
-  return safeLink(token.href) ? Renderer.prototype.link.call(this, token) : this.parser.parseInline(token.tokens);
-};
-renderer.image = function (token) {
-  return safeLink(token.href) ? Renderer.prototype.image.call(this, token) : escapeMarkup(token.text);
-};
-const markdown = new Marked({ renderer });
 
 async function write(path: string, contents: string) {
   const file = join("dist", path);
@@ -104,7 +85,7 @@ function page(path: string, title: string, summary: string, body: string, post?:
 
 const articles = await Promise.all(archiveIndex.map(async (post) => {
   const source = await readFile(`src/content/${post.id}.md`, "utf8");
-  return { post, source, html: await markdown.parse(source, { gfm: true }) };
+  return { post, source, html: renderArticle(source) };
 }));
 
 for (const { post, source, html } of articles) {
