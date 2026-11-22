@@ -1,5 +1,6 @@
 import { DataTexture, LinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector3 } from "three";
 import { binaryAt, binarySeparation, majorMass, minorMass, simulationStep } from "./dynamics";
+import { createGasKernel } from "./gas-kernel";
 
 const turn = Math.PI * 2;
 export const gasSubsteps = 2;
@@ -58,7 +59,6 @@ export const gasProfiles: Record<DiskStyle, GasProfile> = {
 };
 
 function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPerDisk }: GasLayout, tidal: boolean) {
-  const matter = new Float64Array(particlesPerDisk * 4);
   const density = new Float32Array(angularCells * radialCells);
   const thermal = new Float32Array(density.length);
   const wave = new Float32Array(tidal ? radialCells * 2 : 0);
@@ -78,6 +78,8 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
   const inner = disk.horizon * 3;
   const outer = disk.horizon * disk.outer;
   const span = outer - inner;
+  const kernel = createGasKernel(particlesPerDisk, tidal, inner, outer, disk.horizon, disk.mass);
+  const matter = kernel?.matter ?? new Float64Array(particlesPerDisk * 4);
   const densityGain = tidal ? .60 * angularCells * radialCells / particlesPerDisk : .96;
   const census = { reinjected: 0, closest: inner, furthest: outer };
   let seed = disk.minor ? 45529 : 72043;
@@ -107,6 +109,13 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
     matter[index + 1] = radius * sin;
     matter[index + 2] = -sin * speed - cos * inward;
     matter[index + 3] = cos * speed - sin * inward;
+    if (kernel) {
+      const x = matter[index];
+      const y = matter[index + 1];
+      const actualRadius = Math.sqrt(x * x + y * y);
+      kernel.radii[index / 4] = actualRadius;
+      kernel.gravity[index / 4] = gravityAt(actualRadius);
+    }
   }
 
   function setCompanion(relativePosition: Vector3, strength: number) {
@@ -121,11 +130,15 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
     ownTideY = companionY * tideFactor;
   }
 
-  function acceleration(x: number, y: number, radius: number) {
-    // Paczyński–Wiita potential reproduces the Schwarzschild ISCO with
-    // Newtonian timestepping. Subtract the acceleration of the disk centre.
+  function gravityAt(radius: number) {
+    // The Paczyński–Wiita potential reproduces the Schwarzschild ISCO with Newtonian steps.
     const distanceToHorizon = Math.max(disk.horizon * 1.85, radius - disk.horizon);
-    const gravity = -disk.mass / (Math.max(radius, disk.horizon) * distanceToHorizon ** 2);
+    return -disk.mass / (Math.max(radius, disk.horizon) * distanceToHorizon ** 2);
+  }
+
+  function acceleration(x: number, y: number, radius: number) {
+    const gravity = gravityAt(radius);
+    // Subtract the acceleration of the disk centre.
     const dx = companionX - x;
     const dy = companionY - y;
     const d2 = Math.max(1e-6, dx * dx + dy * dy + companionNormalSquared);
@@ -135,6 +148,14 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
   }
 
   function advance(step: number) {
+    if (kernel) {
+      const out = kernel.advance(step, companionX, companionY, companionNormalSquared, companionMass, ownTideX, ownTideY);
+      for (let index = 0; index < out; index++) supply(kernel.reinjected[index], false);
+      census.reinjected += out;
+      census.closest = kernel.census[0];
+      census.furthest = kernel.census[1];
+      return;
+    }
     let closest = Infinity;
     let furthest = 0;
     for (let i = 0; i < matter.length; i += 4) {
@@ -205,7 +226,7 @@ function createGasDisk(disk: DiskModel, { angularCells, radialCells, particlesPe
     for (let i = 0; i < matter.length; i += 4) {
       const x = matter[i];
       const y = matter[i + 1];
-      const radius = Math.sqrt(x * x + y * y);
+      const radius = kernel?.radii[i / 4] ?? Math.sqrt(x * x + y * y);
       const radial = (radius - inner) / span * (radialCells - 1);
       if (radial < 0 || radial >= radialCells - 1) continue;
       const phase = (Math.atan2(y, x) / turn + 1) % 1 * angularCells;

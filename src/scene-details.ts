@@ -1,5 +1,6 @@
 import { MathUtils, Vector3, type Group, type PerspectiveCamera } from "three";
 import { remnantMass, totalMass } from "./dynamics";
+import type { OrbiterImage } from "./orbiter-images";
 import { shadowToLensSpan, type createOpticalView } from "./optical-view";
 
 const names = ["Primary black hole", "Secondary black hole", "Gero, astronaut"];
@@ -160,7 +161,9 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
       }
       tapping = undefined;
     },
-    draw(view: ReturnType<typeof createOpticalView>, astronaut: Group, camera: PerspectiveCamera, width: number, height: number) {
+    draw(view: ReturnType<typeof createOpticalView>, astronaut: Group, camera: PerspectiveCamera, width: number, height: number,
+      image?: OrbiterImage | null,
+    ) {
       const remnant = view.secondaryLens.w === 0;
       if (remnant !== showingRemnant) {
         buttons[0].setAttribute("aria-label", remnant ? remnantName : names[0]);
@@ -177,8 +180,9 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
       astronautInView.copy(astronautCenter).applyMatrix4(camera.matrixWorldInverse);
       astronautCenter.project(camera);
       const astronautSize = 2.65 * astronaut.scale.y * height * camera.projectionMatrix.elements[5] / (-2 * astronautInView.z);
-      positionTarget(astronautIndex, astronautCenter.x, astronautCenter.y, astronautSize,
-        astronaut.visible && Math.abs(astronautCenter.z) < 1, 3, width, height);
+      positionTarget(astronautIndex, image?.x ?? astronautCenter.x, image?.y ?? astronautCenter.y,
+        image ? Math.min(66, image.diameter * height) : astronautSize,
+        image !== null && astronaut.visible && Math.abs(astronautCenter.z) < 1, 3, width, height);
 
       const next = [hovered, focused, selected].find((index) => index !== undefined && !buttons[index].hidden);
       const changed = active !== next;

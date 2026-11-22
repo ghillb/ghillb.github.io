@@ -1,11 +1,13 @@
 import type { MergerOptics } from "./merger";
 import {
-  Camera, LinearFilter, Mesh, NearestFilter, PlaneGeometry, Quaternion,
-  Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget,
+  Camera, GLSL3, LinearFilter, Mesh, NearestFilter, PlaneGeometry, Quaternion, RedFormat,
+  Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget, type Texture,
 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import fragmentShader from "./accretion.frag?raw";
 import opticsShader from "./optics.frag?raw";
+import coverageShader from "./orbiter-coverage.frag?raw";
+import { atlasColumns, atlasRows, coverageBlock, sourceCount, tileSize, type OrbiterImages } from "./orbiter-images";
 import { createGas, type DiskStyle } from "./gas";
 import { createDeflectionTable } from "./lensing";
 
@@ -30,15 +32,18 @@ export function createBlackHole() {
   });
   const deflection = createDeflectionTable();
   const view = createOpticalView();
-  const lensMap = lensTarget();
-  const minorLensMap = lensTarget();
-  const imageTarget = () => new WebGLRenderTarget(1, 1, {
+  const settledLenses = [lensTarget(), lensTarget()] as const;
+  const dragLenses = [lensTarget(), lensTarget()] as const;
+  let [lensMap, minorLensMap] = settledLenses;
+  const imageTarget = (count = 1) => new WebGLRenderTarget(1, 1, {
+    count,
     depthBuffer: false,
     stencilBuffer: false,
     minFilter: LinearFilter,
     magFilter: LinearFilter,
   });
-  const beauty = imageTarget();
+  const beauty = imageTarget(2);
+  beauty.textures[1].format = RedFormat;
   const horizontal = imageTarget();
   const bloom = imageTarget();
   const uniforms = {
@@ -50,8 +55,10 @@ export function createBlackHole() {
     uMinorLensMap: { value: minorLensMap.texture },
     uDiskX: { value: primaryDisk.x.clone() },
     uDiskY: { value: primaryDisk.y.clone() },
-    uMajorNormal: { value: primaryDisk.normal },
-    uMinorNormal: { value: secondaryDisk.normal },
+    uMajorDiskX: { value: primaryDisk.x },
+    uMajorDiskY: { value: primaryDisk.y },
+    uMinorDiskX: { value: secondaryDisk.x },
+    uMinorDiskY: { value: secondaryDisk.y },
     uMajorGas: { value: gas.textures[0] },
     uMinorGas: { value: gas.textures[1] },
     uDiskOuter: { value: primaryDisk.outer },
@@ -68,13 +75,28 @@ export function createBlackHole() {
     uTidalDisk: { value: Number(gas.profile.tidal) },
     uClassicSky: { value: 0 },
     uMerger: { value: new Vector4(1, 1, 0, 0) },
+    uOrbiterAtlas: { value: null as Texture | null },
+    uOrbiterBounds: { value: Array.from({ length: sourceCount }, () => new Vector4()) },
+    uOrbiterMetadata: { value: Array.from({ length: sourceCount }, () => new Vector4()) },
+    uOrbiterDepthRanges: { value: Array.from({ length: 3 }, () => new Vector4()) },
+    uOrbiterRayBounds: { value: Array.from({ length: 3 }, () => new Vector4()) },
   };
   const screen = new Scene();
   const screenCamera = new Camera();
   const geometry = new PlaneGeometry(2, 2);
   const settings = { uniforms, vertexShader, fragmentShader, depthTest: false, depthWrite: false };
   const raycast = new ShaderMaterial({ ...settings, defines: { LENS_PASS: 1 } });
-  const radiance = new ShaderMaterial(settings);
+  const radiance = new ShaderMaterial({
+    ...settings, glslVersion: GLSL3, defines: {
+      COVERAGE_OCCUPIED: 128, SOURCE_COUNT: sourceCount, ATLAS_TILE: tileSize.toFixed(1),
+      ATLAS_COLUMNS: atlasColumns.toFixed(1), ATLAS_ROWS: atlasRows.toFixed(1),
+    },
+  });
+  const coverage = new ShaderMaterial({
+    uniforms: { uCoverageSource: { value: beauty.textures[1] } },
+    vertexShader, fragmentShader: coverageShader, glslVersion: GLSL3,
+    defines: { COVERAGE_BLOCK: coverageBlock, COVERAGE_OCCUPIED: 128 }, depthTest: false, depthWrite: false,
+  });
   const postUniforms = {
     uImage: { value: beauty.texture },
     uBloom: { value: bloom.texture },
@@ -96,6 +118,8 @@ export function createBlackHole() {
   const previousSecondary = new Vector4();
   let lastTime = -1;
   let lastBeautyScale = 1;
+  let lastOrbiterLensing = false;
+  let orbiters: OrbiterImages | undefined;
 
   function pass(renderer: WebGLRenderer, target: WebGLRenderTarget | null, shader: ShaderMaterial) {
     quad.material = shader;
@@ -110,6 +134,15 @@ export function createBlackHole() {
 
   return {
     view,
+    setOrbiters(next: OrbiterImages) {
+      orbiters = next;
+      uniforms.uOrbiterAtlas.value = next.atlas.texture;
+      uniforms.uOrbiterBounds.value = next.bounds;
+      uniforms.uOrbiterMetadata.value = next.metadata;
+      uniforms.uOrbiterDepthRanges.value = next.depthRanges;
+      uniforms.uOrbiterRayBounds.value = next.rayBounds;
+      lastTime = -1;
+    },
     get gas() { return gas; },
     setClassicSky(classic: boolean) {
       uniforms.uClassicSky.value = Number(classic);
@@ -119,8 +152,10 @@ export function createBlackHole() {
       const next = createGas(style, undefined, tick);
       const previous = gas;
       gas = next;
-      uniforms.uMajorNormal.value = next.profile.primary.normal;
-      uniforms.uMinorNormal.value = next.profile.secondary.normal;
+      uniforms.uMajorDiskX.value = next.profile.primary.x;
+      uniforms.uMajorDiskY.value = next.profile.primary.y;
+      uniforms.uMinorDiskX.value = next.profile.secondary.x;
+      uniforms.uMinorDiskY.value = next.profile.secondary.y;
       uniforms.uMajorGas.value = next.textures[0];
       uniforms.uMinorGas.value = next.textures[1];
       uniforms.uMajorOuter.value = next.profile.primary.outer;
@@ -148,8 +183,13 @@ export function createBlackHole() {
       const lensStale = qualityChanged || !lastOrientation.equals(view.orientation);
       if (lensStale) {
         if (qualityChanged) {
+          // Entering or leaving a drag selects a target pair. Reuse its storage
+          // when the requested dimensions match the previous visit.
+          [lensMap, minorLensMap] = moving ? dragLenses : settledLenses;
           lensMap.setSize(mapWidth, mapWidth);
           minorLensMap.setSize(mapWidth, mapWidth);
+          uniforms.uLensMap.value = lensMap.texture;
+          uniforms.uMinorLensMap.value = minorLensMap.texture;
         }
         lastOrientation.copy(view.orientation);
         view.updateOrientation();
@@ -173,14 +213,21 @@ export function createBlackHole() {
         beauty.setSize(imageWidth, imageHeight);
         horizontal.setSize(bloomWidth, bloomHeight);
         bloom.setSize(bloomWidth, bloomHeight);
+        orbiters?.coverage.setSize(Math.ceil(imageWidth / coverageBlock), Math.ceil(imageHeight / coverageBlock));
       }
 
       const positionChanged = !previousPrimary.equals(uniforms.uPrimary.value) || !previousSecondary.equals(uniforms.uSecondary.value);
-      if (lensStale || sizeChanged || positionChanged || time !== lastTime || beautyScale !== lastBeautyScale) {
+      const activeOrbiters = orbiters?.enabled ? orbiters : undefined;
+      const orbiterLensing = !!activeOrbiters;
+      const redraw = lensStale || sizeChanged || positionChanged || time !== lastTime || beautyScale !== lastBeautyScale
+        || orbiterLensing !== lastOrbiterLensing || activeOrbiters?.dirty;
+      if (redraw) {
         previousPrimary.copy(uniforms.uPrimary.value);
         previousSecondary.copy(uniforms.uSecondary.value);
         lastBeautyScale = beautyScale;
         lastTime = time;
+        lastOrbiterLensing = orbiterLensing;
+        activeOrbiters?.capture(renderer, camera, view, imageHeight);
         pass(renderer, beauty, radiance);
         postUniforms.uImage.value = beauty.texture;
         postUniforms.uStep.value.set(1.55 / bloomWidth, 0);
@@ -191,6 +238,12 @@ export function createBlackHole() {
       }
       postUniforms.uImage.value = beauty.texture;
       pass(renderer, null, output);
+      if (activeOrbiters) {
+        // Fence the readback after the full-screen passes to avoid waiting on them next frame.
+        if (redraw) pass(renderer, activeOrbiters.coverage, coverage);
+        activeOrbiters.queueCoverage(renderer, imageWidth, imageHeight, Boolean(redraw));
+        renderer.setRenderTarget(null);
+      }
     },
     fadeGuide(material: LineBasicMaterial) {
       material.onBeforeCompile = (shader) => {
@@ -210,12 +263,13 @@ export function createBlackHole() {
       geometry.dispose();
       raycast.dispose();
       radiance.dispose();
+      coverage.dispose();
       prefilter.dispose();
       blur.dispose();
       output.dispose();
       deflection.texture.dispose();
-      lensMap.dispose();
-      minorLensMap.dispose();
+      for (const target of settledLenses) target.dispose();
+      for (const target of dragLenses) target.dispose();
       beauty.dispose();
       horizontal.dispose();
       bloom.dispose();

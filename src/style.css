@@ -367,8 +367,9 @@ h1, h2, p { margin: 0; }
 .target:focus-visible { outline-color: var(--accent); border-radius: 2px; }
 .target-label {
   position: absolute;
-  inset: auto auto 50% calc(50% + var(--target-size) / 2 + 7px);
-  transform: translateY(calc(50% + var(--label-shift, 0px)));
+  top: 50%;
+  left: 50%;
+  transform: translate3d(var(--label-x, 0px), var(--label-y, 0px), 0) translate(-50%, -50%);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -381,24 +382,18 @@ h1, h2, p { margin: 0; }
   font: 500 .78rem/1.25 var(--mono);
   white-space: nowrap;
 }
-.target[data-side="left"] .target-label { inset: auto calc(50% + var(--target-size) / 2 + 7px) 50% auto; }
 .target-label::before { content: ""; width: 4px; height: 4px; transform: rotate(45deg); background: var(--accent); box-shadow: 0 0 6px var(--accent); }
-.target-label::after {
+.target::after {
   content: "";
   position: absolute;
-  width: var(--leader-length, 8px);
+  pointer-events: none;
+  width: var(--leader-length, 0px);
   height: 1px;
   top: 50%;
-  right: 100%;
+  left: 50%;
   background: var(--accent);
   opacity: .57;
-  transform: rotate(var(--leader-angle, 0rad));
-  transform-origin: right center;
-}
-.target[data-side="left"] .target-label::after {
-  left: 100%;
-  right: auto;
-  transform: rotate(calc(-1 * var(--leader-angle, 0rad)));
+  transform: rotate(var(--leader-angle, 0rad)) translateX(var(--leader-inset, 0px));
   transform-origin: left center;
 }
 .target:hover .target-label, .target:focus-visible .target-label { border-color: var(--accent); color: #fff4dc; background: #4a2b17; }
@@ -422,7 +417,7 @@ h1, h2, p { margin: 0; }
 .flight-hint {
   white-space: nowrap;
 }
-.flight-settings { display: flex; align-items: center; gap: 12px; }
+.flight-settings { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 12px; }
 .flight-select { position: relative; }
 .flight-select::after {
   content: "";

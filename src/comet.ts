@@ -138,7 +138,7 @@ export function createComet(motion = binaryAt) {
 
   reset();
   return {
-    group, nucleus: comet,
+    group, nucleus: comet, dust: dust.points,
     reset,
     step(tick: number) {
       const time = tick * simulationStep;

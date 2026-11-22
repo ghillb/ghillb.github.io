@@ -5,6 +5,7 @@ import {
 } from "three";
 import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
+import { createOrbiterImages } from "./orbiter-images";
 import { createGravityStep, createSimulation, orbitalRate, sampleOrbit, simulationStep } from "./dynamics";
 import { createSatellite } from "./satellite";
 import type { DiskStyle } from "./gas";
@@ -16,6 +17,7 @@ import { createSceneDetails } from "./scene-details";
 import { astronautOrbit, createAstronaut } from "./astronaut";
 import { createAstronautFlight } from "./astronaut-flight";
 import { summarize, type BenchmarkResult } from "./benchmark";
+import { moveLabel, type LabelPosition } from "./label-motion";
 import type { createWebGpuOptics } from "./webgpu-optics";
 
 type WebGpuOptics = Awaited<ReturnType<typeof createWebGpuOptics>>;
@@ -39,18 +41,31 @@ interface LabelBounds {
   bottom: number;
 }
 
-function placeLabel(x: number, y: number, hitSize: number, name: string, width: number, height: number, placed: LabelBounds[], preferredShift: number) {
-  const labelWidth = name.length * (width <= 680 ? 7.1 : 7.8) + 29;
+interface LabelPlacement {
+  side: "left" | "right";
+  shift: number;
+}
+
+interface LabelMotion extends LabelPlacement, LabelPosition {
+  anchorX: number;
+  anchorY: number;
+  displayedSize: number;
+}
+
+function placeLabel(
+  x: number, y: number, hitSize: number, labelWidth: number, labelHeight: number, width: number, height: number,
+  placed: LabelBounds[], preferredShift: number, previous?: LabelPlacement,
+) {
   const outward = x < width / 2 ? "left" : "right";
   const other = outward === "left" ? "right" : "left";
   const offsets = [preferredShift, preferredShift - 20, preferredShift + 20, preferredShift - 34, preferredShift + 34];
-  let best = { side: outward, shift: 0, score: Infinity, bounds: { left: 0, right: 0, top: 0, bottom: 0 } };
+  let best: LabelPlacement & { score: number; bounds: LabelBounds } = { side: outward, shift: 0, score: Infinity, bounds: { left: 0, right: 0, top: 0, bottom: 0 } };
 
-  for (const side of [outward, other]) {
+  for (const side of [outward, other] as const) {
     const left = side === "left" ? x - hitSize / 2 - 7 - labelWidth : x + hitSize / 2 + 7;
     for (const shift of offsets) {
       const centerY = y + shift;
-      const bounds = { left, right: left + labelWidth, top: centerY - 14, bottom: centerY + 14 };
+      const bounds = { left, right: left + labelWidth, top: centerY - labelHeight / 2, bottom: centerY + labelHeight / 2 };
       const viewportOverlap = Math.max(0, 9 - left, bounds.right - width + 9, 76 - bounds.top, bounds.bottom - height + 47);
       const dx = left + labelWidth / 2 - width / 2;
       const dy = centerY - height / 2 + dx * .12;
@@ -58,13 +73,16 @@ function placeLabel(x: number, y: number, hitSize: number, name: string, width: 
       const contentOverlap = Math.max(0, 1 - apertureDistance);
       const collision = placed.some((label) => label.left < bounds.right + 6 && label.right > left - 6
         && label.top < bounds.bottom + 4 && label.bottom > bounds.top - 4);
+      // Keep the current layout through small changes around the center or a neighboring label.
+      const changeCost = previous
+        ? (side === previous.side ? 0 : 32) + (shift === previous.shift ? 0 : 8)
+        : (side === outward ? 0 : 3);
       const score = viewportOverlap * 9 + contentOverlap * 44 + (collision ? 36 : 0)
-        + Math.abs(shift - preferredShift) * .4 + (side === outward ? 0 : 3);
+        + Math.abs(shift - preferredShift) * .4 + changeCost;
       if (score < best.score) best = { side, shift, score, bounds };
     }
   }
 
-  placed.push(best.bounds);
   return best;
 }
 
@@ -137,6 +155,27 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const projectedContacts = [...bodies, {
     entry: cometContact, satellite: comet.nucleus, target: options.targets.get(cometContact.id),
   }];
+  const labelMotion: (LabelMotion | undefined)[] = projectedContacts.map(() => undefined);
+  const labels = projectedContacts.map(({ target }) => target?.querySelector<HTMLElement>(".target-label"));
+  const labelSizes = new Map<Element, { width: number; height: number }>();
+  const labelObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const label = entry.target as HTMLElement;
+      const box = entry.borderBoxSize?.[0] ?? { inlineSize: label.offsetWidth, blockSize: label.offsetHeight };
+      if (box.inlineSize && box.blockSize) {
+        labelSizes.set(entry.target, { width: box.inlineSize, height: box.blockSize });
+      }
+    }
+    schedule();
+  });
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const orbiters = "setOrbiters" in hole ? createOrbiterImages(scene, [
+    ...bodies.map(({ satellite, entry }) => ({ object: satellite, radius: entry.size * 1.3, additive: true })),
+    { object: comet.nucleus, radius: cometContact.size * .64, additive: false },
+    { object: astronaut.group, radius: 1.4 * astronaut.group.scale.x, additive: false },
+  ], comet.dust, [astronaut.light, astronaut.fill], schedule) : undefined;
+  if (orbiters && "setOrbiters" in hole) hole.setOrbiters(orbiters);
+  host.dataset.orbiterLensing = orbiters ? "lensed" : "direct";
   host.append(renderer.domElement);
 
   const dragAxis = new Vector3();
@@ -177,6 +216,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     width = host.clientWidth;
     height = host.clientHeight;
     if (!width || !height) return;
+    labelMotion.fill(undefined);
 
     const aspect = width / height;
     narrow = MathUtils.clamp((1.26 - aspect) / 0.8, 0, 1);
@@ -239,30 +279,107 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     }
   }
 
-  function positionTargets() {
+  function positionTargets(elapsed: number) {
     const placed: LabelBounds[] = [];
-    for (const { target, satellite, entry } of projectedContacts) {
+    const fraction = reducedMotion.matches ? 1 : -Math.expm1(-Math.min(elapsed, 35) / 55);
+    let settling = false;
+
+    for (const [index, { target, satellite, entry }] of projectedContacts.entries()) {
       if (!target) continue;
-      satellite.getWorldPosition(projected);
-      cameraPoint.copy(projected).applyMatrix4(camera.matrixWorldInverse);
-      const diameter = 2 * entry.size * 1.25;
-      const visibleSize = Math.round(diameter * height * camera.projectionMatrix.elements[5] / (-2 * cameraPoint.z));
-      const hitSize = Math.max(46, visibleSize + 7);
-      projected.project(camera);
-      const x = (1 + projected.x) * 0.5 * width;
-      const y = (1 - projected.y) * 0.5 * height;
-      target.hidden = x < 13 || x > width - 13 || y < 44 || y > height - 34;
-      target.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-      target.style.setProperty("--target-size", `${hitSize}px`);
-      target.style.setProperty("--locator-inset", `${Math.max(0, (hitSize - visibleSize - 8) / 2)}px`);
-      if (!target.hidden) {
-        const label = placeLabel(x, y, hitSize, entry.name, width, height, placed, entry.id === cometContact.id ? -24 : 0);
-        target.dataset.side = label.side;
-        target.style.setProperty("--label-shift", `${label.shift}px`);
-        target.style.setProperty("--leader-length", `${Math.hypot(8, label.shift)}px`);
-        target.style.setProperty("--leader-angle", `${Math.atan2(label.shift, 8)}rad`);
+      const image = orbiters?.enabled ? orbiters.images[index] : undefined;
+      if (image === null) {
+        target.hidden = true;
+        labelMotion[index] = undefined;
+        continue;
       }
+      if (!image) {
+        satellite.getWorldPosition(projected);
+        cameraPoint.copy(projected).applyMatrix4(camera.matrixWorldInverse);
+        projected.project(camera);
+      }
+      const x = (1 + (image?.x ?? projected.x)) * .5 * width;
+      const y = (1 - (image?.y ?? projected.y)) * .5 * height;
+      target.hidden = x < 13 || x > width - 13 || y < 44 || y > height - 34;
+      if (target.hidden) {
+        labelMotion[index] = undefined;
+        continue;
+      }
+
+      const previous = labelMotion[index];
+      const visibleSize = image ? Math.min(66, image.diameter * height)
+        : entry.size * 1.25 * height * camera.projectionMatrix.elements[5] / -cameraPoint.z;
+      const displayedSize = previous && Math.abs(previous.displayedSize - visibleSize) >= .25
+        ? MathUtils.lerp(previous.displayedSize, visibleSize, fraction) : visibleSize;
+      const hitSize = Math.max(46, displayedSize + 7);
+      const element = labels[index];
+      const size = element ? labelSizes.get(element) : undefined;
+      const labelWidth = size?.width ?? entry.name.length * (width <= 680 ? 7.1 : 7.8) + 29;
+      const labelHeight = size?.height ?? 28;
+      const halfWidth = labelWidth / 2;
+      const halfHeight = labelHeight / 2;
+      const minX = 9 + halfWidth;
+      const maxX = Math.max(minX, width - 9 - halfWidth);
+      const minY = 76 + halfHeight;
+      const maxY = Math.max(minY, height - 47 - halfHeight);
+      const label = placeLabel(x, y, hitSize, labelWidth, labelHeight, width, height, placed,
+        entry.id === cometContact.id ? -24 : 0, previous);
+      const aimX = MathUtils.clamp(label.bounds.left + halfWidth, minX, maxX);
+      const aimY = MathUtils.clamp(y + label.shift, minY, maxY);
+      const jumped = previous && Math.hypot(x - previous.anchorX, y - previous.anchorY) > 96;
+      const motion: LabelMotion = !previous || reducedMotion.matches || jumped
+        ? { x: aimX, y: aimY, vx: 0, vy: 0, anchorX: x, anchorY: y, displayedSize, side: label.side, shift: label.shift }
+        : previous;
+      moveLabel(motion, aimX, aimY, elapsed);
+
+      // Bound the tether during a fast pan, including when the label changes sides.
+      const edgeX = MathUtils.clamp(x - motion.x, -halfWidth, halfWidth);
+      const edgeY = MathUtils.clamp(y - motion.y, -halfHeight, halfHeight);
+      const gapX = x - motion.x - edgeX;
+      const gapY = y - motion.y - edgeY;
+      const gap = Math.hypot(gapX, gapY);
+      const aimGap = Math.hypot(Math.max(0, Math.abs(x - aimX) - halfWidth), Math.max(0, Math.abs(y - aimY) - halfHeight));
+      if (gap > aimGap + 30) {
+        const correction = 1 - (aimGap + 30) / gap;
+        motion.x += gapX * correction;
+        motion.y += gapY * correction;
+      }
+      const displayX = MathUtils.clamp(motion.x, minX, maxX);
+      const displayY = MathUtils.clamp(motion.y, minY, maxY);
+      if (motion.x !== displayX) motion.vx = 0;
+      if (motion.y !== displayY) motion.vy = 0;
+      motion.x = displayX;
+      motion.y = displayY;
+      motion.anchorX = x;
+      motion.anchorY = y;
+      motion.displayedSize = displayedSize;
+      motion.side = label.side;
+      motion.shift = label.shift;
+      labelMotion[index] = motion;
+
+      const bounds = {
+        left: displayX - halfWidth, right: displayX + halfWidth,
+        top: displayY - halfHeight, bottom: displayY + halfHeight,
+      };
+      placed.push(bounds);
+      const leaderX = MathUtils.clamp(x, bounds.left, bounds.right) - x;
+      const leaderY = MathUtils.clamp(y, bounds.top, bounds.bottom) - y;
+      const leaderDistance = Math.hypot(leaderX, leaderY);
+      const locatorInset = Math.max(0, (hitSize - displayedSize - 8) / 2);
+      const markerRadius = hitSize / 2 - locatorInset;
+      const direction = Math.max(Math.abs(leaderX), Math.abs(leaderY));
+      const leaderInset = direction ? markerRadius * leaderDistance / direction : 0;
+      settling ||= displayX !== aimX || displayY !== aimY || displayedSize !== visibleSize;
+
+      target.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      target.style.setProperty("--target-size", `${hitSize.toFixed(1)}px`);
+      target.style.setProperty("--locator-inset", `${locatorInset.toFixed(1)}px`);
+      target.style.setProperty("--label-x", `${(displayX - x).toFixed(2)}px`);
+      target.style.setProperty("--label-y", `${(displayY - y).toFixed(2)}px`);
+      target.style.setProperty("--leader-length", `${Math.max(0, leaderDistance - leaderInset).toFixed(2)}px`);
+      target.style.setProperty("--leader-inset", `${leaderInset.toFixed(2)}px`);
+      target.style.setProperty("--leader-angle", `${Math.atan2(leaderY, leaderX)}rad`);
     }
+    return settling;
   }
 
   function renderFrame(now: number, benchmarkDrag?: boolean) {
@@ -322,16 +439,18 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     astronaut.draw(time);
     flight.draw();
     system.updateMatrixWorld(true);
+    orbiters?.readCoverage();
     renderer.clear();
     hole.render(
       renderer, camera, system, major, minor, time + (age ?? 0),
       benchmarkDrag ?? (pointers.size > 0 && !controls.holding), compact, paused || benchmarking ? 1 : beautyScale, mergerOptics,
     );
     renderer.render(scene, camera);
-    positionTargets();
+    const labelsSettling = positionTargets(elapsed);
     controls.draw(age);
-    details.draw(hole.view, astronaut.group, camera, width, height);
-    if (!paused || controls.holding) schedule();
+    details.draw(hole.view, astronaut.group, camera, width, height,
+      orbiters?.enabled ? orbiters.images[projectedContacts.length] : undefined);
+    if (!paused || controls.holding || labelsSettling) schedule();
   }
 
   function schedule() {
@@ -383,6 +502,16 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     return skyStyle;
   }
 
+  function setOrbiterLensing(next: "lensed" | "direct") {
+    if (orbiters && available && !benchmarking && (next === "lensed") !== orbiters.enabled) {
+      orbiters.setEnabled(next === "lensed");
+      labelMotion.fill(undefined);
+      host.dataset.orbiterLensing = next;
+      schedule();
+    }
+    return orbiters?.enabled ? "lensed" : "direct";
+  }
+
   function reset() {
     system.quaternion.identity();
     controls.cancel();
@@ -392,6 +521,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     simulation.reset();
     hole.gas.reset();
     comet.reset();
+    orbiters?.clearCoverage();
+    labelMotion.fill(undefined);
     hole.invalidate();
     nextGasImage = 0;
     remaining = 0;
@@ -405,6 +536,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function highlight(id: string | null) {
     highlighted = id;
+    orbiters?.invalidate();
     schedule();
   }
 
@@ -556,6 +688,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     event.preventDefault();
     available = false;
     suspend();
+    orbiters?.clearCoverage();
     options.onAvailability(false);
   }, listen);
 
@@ -582,6 +715,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   });
   const observer = new ResizeObserver(resize);
   observer.observe(host);
+  for (const label of labels) if (label) labelObserver.observe(label);
   resize();
 
   function dispose() {
@@ -590,7 +724,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     controls.dispose();
     details.dispose();
     waves.dispose();
+    orbiters?.dispose();
     observer.disconnect();
+    labelObserver.disconnect();
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();
     scene.traverse((object) => {
@@ -606,5 +742,5 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.domElement.remove();
   }
 
-  return { setPaused, setDiskStyle, setSkyStyle, reset, highlight, dispose, benchmark };
+  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, reset, highlight, dispose, benchmark };
 }

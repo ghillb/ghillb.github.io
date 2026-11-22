@@ -7,8 +7,6 @@ uniform sampler2D uMinorLensMap;
 uniform vec2 uLensSize;
 uniform vec3 uDiskX;
 uniform vec3 uDiskY;
-uniform vec3 uMajorNormal;
-uniform vec3 uMinorNormal;
 uniform sampler2D uMajorGas;
 uniform sampler2D uMinorGas;
 uniform float uDiskOuter;
@@ -25,6 +23,19 @@ uniform float uTidalDisk;
 uniform float uClassicSky;
 uniform vec4 uMerger;
 varying vec2 vScreen;
+#ifndef LENS_PASS
+uniform sampler2D uOrbiterAtlas;
+uniform vec4 uOrbiterBounds[SOURCE_COUNT];
+uniform vec4 uOrbiterMetadata[SOURCE_COUNT];
+uniform vec4 uOrbiterDepthRanges[3];
+uniform vec4 uOrbiterRayBounds[3];
+uniform vec3 uMajorDiskX;
+uniform vec3 uMajorDiskY;
+uniform vec3 uMinorDiskX;
+uniform vec3 uMinorDiskY;
+layout(location = 0) out vec4 opticalColor;
+layout(location = 1) out vec4 orbiterCoverage;
+#endif
 
 const float PI = 3.14159265359;
 const float OUTER_DISK = 8.8;
@@ -267,14 +278,30 @@ vec4 filteredRadiance(sampler2D lensMap, sampler2D gas, vec2 uv, float outer, fl
              mix(radianceAt(c, gas, outer, momentum), radianceAt(d, gas, outer, momentum), f.x), f.y);
 }
 
-vec4 observeHole(sampler2D lensMap, sampler2D gas, vec2 screen, vec4 frame, vec3 normal, float outer) {
+#ifndef LENS_PASS
+struct OpticalLayer {
+  vec4 light;
+  float depth;
+};
+
+OpticalLayer observeHole(sampler2D lensMap, sampler2D gas, vec2 screen, vec4 frame, vec4 lens, vec3 axisX, vec3 axisY, float outer) {
   vec2 local = (screen - frame.xy) / frame.zw;
-  if (max(abs(local.x), abs(local.y)) > 1.0) return vec4(0.0);
+  if (max(abs(local.x), abs(local.y)) > 1.0) return OpticalLayer(vec4(0.0), lens.z);
   vec3 ray = normalize(uViewToSystem * vec3(local * uLensFrustum, -1.0));
   float inverseRadius = 1.0 / length(uObserver);
   vec3 radial = uObserver * inverseRadius;
   vec3 angular = cross(radial, ray) / (inverseRadius * sqrt(1.0 - inverseRadius));
-  return filteredRadiance(lensMap, gas, local * .5 + .5, outer, dot(angular, normal));
+  vec2 uv = local * .5 + .5;
+  vec3 hit = unpackLens(texture2D(lensMap, uv));
+  float depth = lens.z;
+  if (hit.z == 2.0) {
+    float radius = mix(INNER_DISK, OUTER_DISK, hit.x) * lens.w;
+    float azimuth = (hit.y - .5) * (2.0 * PI);
+    vec3 offset = radius * (cos(azimuth) * axisX + sin(azimuth) * axisY);
+    depth += dot(offset, uViewToSystem[2]);
+  }
+  vec4 light = filteredRadiance(lensMap, gas, uv, outer, dot(angular, cross(axisX, axisY)));
+  return OpticalLayer(light, depth);
 }
 
 float deflectionAt(float impact) {
@@ -305,25 +332,75 @@ bool deflect(inout vec3 ray, vec3 crossing, vec4 lens) {
 struct BinaryRay {
   vec3 skyDirection;
   vec2 rearScreen;
+  vec3 frontCrossing;
+  vec3 between;
+  vec3 rearCrossing;
   bool reachesRear;
   bool reachesSky;
+  bool reachesBetween;
 };
 
-BinaryRay traceBinary(vec3 direction, vec4 front, vec4 rear) {
-  vec3 crossing = direction * (front.z / direction.z);
-  if (!deflect(direction, crossing, front)) {
-    return BinaryRay(direction, vec2(0.0), false, false);
-  }
-  if (direction.z >= -.0001) {
-    return BinaryRay(direction, vec2(0.0), false, true);
-  }
+BinaryRay traceBinary(vec3 direction, vec4 front, vec4 rear, bool single) {
+  vec3 frontCrossing = direction * (front.z / direction.z);
+  bool escapes = deflect(direction, frontCrossing, front);
+  bool reachesBetween = escapes && direction.z < -.0001;
+  BinaryRay path = BinaryRay(direction, vec2(0.0), frontCrossing, direction, frontCrossing, false, escapes, reachesBetween);
+  if (single || !reachesBetween) return path;
 
-  // The first bend changes the impact point at the second lens plane.
-  crossing += direction * ((rear.z - crossing.z) / direction.z);
-  vec2 rearScreen = crossing.xy / (-rear.z * uFrustum);
-  bool escapes = deflect(direction, crossing, rear);
-  return BinaryRay(direction, rearScreen, true, escapes);
+  path.rearCrossing = frontCrossing + direction * ((rear.z - frontCrossing.z) / direction.z);
+  path.rearScreen = path.rearCrossing.xy / (-rear.z * uFrustum);
+  path.reachesRear = true;
+  path.reachesSky = deflect(direction, path.rearCrossing, rear);
+  path.skyDirection = direction;
+  return path;
 }
+
+vec2 projectRayAt(vec3 origin, vec3 segment, float depth) {
+  vec3 crossing = origin + segment * ((depth - origin.z) / segment.z);
+  return crossing.xy / (-depth * uFrustum);
+}
+
+bool intersectsRayBounds(vec2 a, vec2 b, vec4 bounds, vec2 guard) {
+  return all(greaterThanEqual(max(a, b) + guard, bounds.xy))
+    && all(lessThanEqual(min(a, b) - guard, bounds.zw));
+}
+
+bool intersectsRaySegment(vec3 origin, vec3 direction, vec4 depths, vec4 bounds) {
+  if (depths.w == 0.0 || direction.z >= -.0001) return false;
+  vec2 a = projectRayAt(origin, direction, depths.x);
+  vec2 b = projectRayAt(origin, direction, depths.y);
+  // Along a fixed ray segment the projected coordinates are affine in inverse depth.
+  // Pad the endpoint hull for rounding in the exact per-source projection.
+  vec2 guard = .00001 * (1.0 + max(abs(a), abs(b)) + abs(origin.xy / (depths.x * uFrustum)));
+  return intersectsRayBounds(a, b, bounds, guard);
+}
+
+vec4 sampleOrbiter(int index, BinaryRay path, float front, float rear, bool single) {
+  vec4 source = uOrbiterMetadata[index];
+  vec2 screen = vScreen;
+  if (source.x < front) {
+    bool between = single || source.x >= rear;
+    vec3 origin = between ? path.frontCrossing : path.rearCrossing;
+    vec3 segment = between ? path.between : path.skyDirection;
+    if (!path.reachesBetween || (!between && (!path.reachesRear || !path.reachesSky)) || segment.z >= -.0001) {
+      return vec4(0.0);
+    }
+    vec3 crossing = origin + segment * ((source.x - origin.z) / segment.z);
+    screen = crossing.xy / (-source.x * uFrustum);
+  }
+  vec4 bounds = uOrbiterBounds[index];
+  vec2 local = (screen - bounds.xy) / (bounds.zw - bounds.xy);
+  if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0)))) return vec4(0.0);
+  vec2 tile = vec2(mod(source.y, ATLAS_COLUMNS), floor(source.y / ATLAS_COLUMNS));
+  vec2 uv = (tile + clamp(local, vec2(.5 / ATLAS_TILE), vec2(1.0 - .5 / ATLAS_TILE))) / vec2(ATLAS_COLUMNS, ATLAS_ROWS);
+  return texture2D(uOrbiterAtlas, uv);
+}
+
+void blendLayer(inout vec3 radiance, inout float transmission, vec4 light) {
+  radiance += transmission * light.rgb;
+  transmission *= 1.0 - light.a;
+}
+#endif
 
 void main() {
 #ifdef LENS_PASS
@@ -339,31 +416,25 @@ void main() {
     screen += shear * (1.0 - smoothstep(.18, .6, radius)) / uFrustum;
   }
   vec3 ray = normalize(vec3(screen * uFrustum, -1.0));
-  vec4 frontLight;
-  vec4 rearLight = vec4(0.0);
-  BinaryRay path;
-
-  if (single) {
-    vec3 direction = ray;
-    bool escapes = deflect(direction, ray * (uPrimaryLens.z / ray.z), uPrimaryLens);
-    path = BinaryRay(direction, vec2(0.0), false, escapes);
-    frontLight = observeHole(uLensMap, uMajorGas, screen, uPrimary, uMajorNormal, uMajorOuter);
-    frontLight.rgb *= uMerger.x;
-  } else if (uSecondaryNear > .5) {
-    path = traceBinary(ray, uSecondaryLens, uPrimaryLens);
-    frontLight = observeHole(uMinorLensMap, uMinorGas, vScreen, uSecondary, uMinorNormal, uMinorOuter);
-    frontLight.rgb *= uMerger.y;
+  bool minorFirst = !single && uSecondaryNear > .5;
+  vec4 nearLens = minorFirst ? uSecondaryLens : uPrimaryLens;
+  vec4 farLens = minorFirst ? uPrimaryLens : uSecondaryLens;
+  BinaryRay path = traceBinary(ray, nearLens, farLens, single);
+  OpticalLayer nearLight;
+  OpticalLayer farLight = OpticalLayer(vec4(0.0), farLens.z);
+  if (minorFirst) {
+    nearLight = observeHole(uMinorLensMap, uMinorGas, screen, uSecondary, uSecondaryLens, uMinorDiskX, uMinorDiskY, uMinorOuter);
+    nearLight.light.rgb *= uMerger.y;
     if (path.reachesRear) {
-      rearLight = observeHole(uLensMap, uMajorGas, path.rearScreen, uPrimary, uMajorNormal, uMajorOuter);
-      rearLight.rgb *= uMerger.x;
+      farLight = observeHole(uLensMap, uMajorGas, path.rearScreen, uPrimary, uPrimaryLens, uMajorDiskX, uMajorDiskY, uMajorOuter);
+      farLight.light.rgb *= uMerger.x;
     }
   } else {
-    path = traceBinary(ray, uPrimaryLens, uSecondaryLens);
-    frontLight = observeHole(uLensMap, uMajorGas, vScreen, uPrimary, uMajorNormal, uMajorOuter);
-    frontLight.rgb *= uMerger.x;
+    nearLight = observeHole(uLensMap, uMajorGas, screen, uPrimary, uPrimaryLens, uMajorDiskX, uMajorDiskY, uMajorOuter);
+    nearLight.light.rgb *= uMerger.x;
     if (path.reachesRear) {
-      rearLight = observeHole(uMinorLensMap, uMinorGas, path.rearScreen, uSecondary, uMinorNormal, uMinorOuter);
-      rearLight.rgb *= uMerger.y;
+      farLight = observeHole(uMinorLensMap, uMinorGas, path.rearScreen, uSecondary, uSecondaryLens, uMinorDiskX, uMinorDiskY, uMinorOuter);
+      farLight.light.rgb *= uMerger.y;
     }
   }
 
@@ -373,8 +444,55 @@ void main() {
   vec2 skyDy = dFdy(skyUV * STAR_GRID);
   float skyArea = abs(dot(ray, cross(dFdx(ray), dFdy(ray)))) * (STAR_GRID.x * STAR_GRID.y / (4.0 * PI));
   vec3 sky = path.reachesSky ? distantSky(skyDirection, skyUV, skyDx, skyDy, skyArea) : vec3(0.0);
-  vec3 radiance = frontLight.rgb + (1.0 - frontLight.a) * (rearLight.rgb + (1.0 - rearLight.a) * sky);
+  if (path.reachesRear && farLight.depth > nearLight.depth) {
+    OpticalLayer first = nearLight;
+    nearLight = farLight;
+    farLight = first;
+  }
+  vec3 radiance = vec3(0.0);
+  float transmission = 1.0;
+  bool drewNear = false;
+  bool drewFar = false;
+  int covered = 0;
+  vec4 frontDepth = uOrbiterDepthRanges[0];
+  vec4 middleDepth = uOrbiterDepthRanges[1];
+  vec4 rearDepth = uOrbiterDepthRanges[2];
+  bool frontSource = frontDepth.w > 0.0
+    && intersectsRayBounds(vScreen, vScreen, uOrbiterRayBounds[0], vec2(.00001));
+  bool middleSource = path.reachesBetween && intersectsRaySegment(path.frontCrossing, path.between, middleDepth, uOrbiterRayBounds[1]);
+  bool rearSource = path.reachesRear && path.reachesSky
+    && intersectsRaySegment(path.rearCrossing, path.skyDirection, rearDepth, uOrbiterRayBounds[2]);
+  int first = int(frontSource ? frontDepth.z : middleSource ? middleDepth.z : rearDepth.z);
+  int end = int(rearSource ? rearDepth.w : middleSource ? middleDepth.w : frontSource ? frontDepth.w : 0.0);
+  for (int index = first; index < end; index++) {
+    if (!middleSource && index >= int(middleDepth.z) && index < int(middleDepth.w)) {
+      continue;
+    }
+    vec4 source = uOrbiterMetadata[index];
+    if (transmission < .001) break;
+    if (!drewNear && nearLight.depth >= source.x) {
+      blendLayer(radiance, transmission, nearLight.light);
+      drewNear = true;
+    }
+    if (!drewFar && farLight.depth >= source.x) {
+      blendLayer(radiance, transmission, farLight.light);
+      drewFar = true;
+    }
+    if (transmission < .001) break;
+    vec4 image = sampleOrbiter(index, path, nearLens.z, farLens.z, single);
+    if (source.z > 0.0 && transmission * max(image.a, max(image.r, max(image.g, image.b))) > .07) {
+      covered |= 1 << (int(source.z) - 1);
+    }
+    if (source.w > .5) image.a = 0.0;
+    blendLayer(radiance, transmission, image);
+  }
+  if (!drewNear) blendLayer(radiance, transmission, nearLight.light);
+  if (!drewFar) blendLayer(radiance, transmission, farLight.light);
+  radiance += transmission * sky;
   // Square-root encoding retains dark values on portable RGBA8 targets.
-  gl_FragColor = vec4(sqrt(clamp(radiance * .125, 0.0, 1.0)), 1.0);
+  opticalColor = vec4(sqrt(clamp(radiance * .125, 0.0, 1.0)), 1.0);
+  // The high bit keeps occupied pixels nonzero when filtering even the smallest ID.
+  int tagged = covered == 0 ? 0 : COVERAGE_OCCUPIED | covered;
+  orbiterCoverage = vec4(float(tagged) / 255.0, 0.0, 0.0, 1.0);
 #endif
 }
