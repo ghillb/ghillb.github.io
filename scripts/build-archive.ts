@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { archiveIndex, displayDate, type PostDetails } from "../src/archive-index";
+import { archiveIndex, archivePath, displayDate, type PostDetails } from "../src/archive-index";
 import { escapeMarkup, renderArticle } from "./render-article";
 
 const origin = "https://gerohillebrandt.de";
@@ -73,7 +73,7 @@ function page(path: string, title: string, summary: string, body: string, post?:
 </head>
 <body>
   <nav aria-label="Site navigation">
-    <a href="/">Orbit</a> <a href="/archives/">Archives</a> <a href="/tags/">Tags</a>
+    <a href="/">Orbit</a> <a href="${archivePath}">Archives</a> <a href="/tags/">Tags</a>
   </nav>
   <main>
     ${body}
@@ -108,7 +108,7 @@ ${source.trimEnd()}
 }
 
 const tags = [...new Set(archiveIndex.flatMap((post) => post.tags))].sort();
-await page("/archives/", "Archives", description, `<h1>Archives</h1><p>${description}</p>${postLinks(archiveIndex)}`);
+await page(archivePath, "Archives", description, `<h1>Archives</h1><p>${description}</p>${postLinks(archiveIndex)}`);
 await page("/tags/", "Tags", "Browse Gero Hillebrandt’s writing by topic.", `<h1>Tags</h1><ul class="tags">${tags.map((tag) =>
   `<li><a href="${tagPath(tag)}">${escapeMarkup(tag)}</a></li>`,
 ).join(" ")}</ul>`);
@@ -117,16 +117,16 @@ for (const tag of tags) {
     `<h1>${escapeMarkup(tag)}</h1>${postLinks(archiveIndex.filter((post) => post.tags.includes(tag)))}`);
 }
 
-for (const path of ["/posts/", "/categories/", "/search/"]) {
+for (const path of ["/archives/", "/categories/", "/search/"]) {
   await write(`${path}index.html`, `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Archives — ${feedTitle}</title>
-  <link rel="canonical" href="${origin}/archives/">
-  <meta http-equiv="refresh" content="0; url=/archives/">
+  <link rel="canonical" href="${origin}${archivePath}">
+  <meta http-equiv="refresh" content="0; url=${archivePath}">
 </head>
-<body><a href="/archives/">Read the Archives</a></body>
+<body><a href="${archivePath}">Read the Archives</a></body>
 </html>
 `);
 }
@@ -158,7 +158,7 @@ for (const tag of tags) {
   await feed(`${tagPath(tag)}index.xml`, articles.filter(({ post }) => post.tags.includes(tag)));
 }
 
-const paths = ["/", "/archives/", "/tags/", ...archiveIndex.map((post) => post.path), ...tags.map(tagPath)];
+const paths = ["/", archivePath, "/tags/", ...archiveIndex.map((post) => post.path), ...tags.map(tagPath)];
 await write("sitemap.xml", `<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${paths.map((path) => `  <url><loc>${origin}${path}</loc></url>`).join("\n")}
@@ -171,7 +171,7 @@ await write("llms.txt", `# ${feedTitle}
 
 ## Writing
 
-- [Archives](${origin}/archives/): Index of the canonical HTML articles.
+- [Archives](${origin}${archivePath}): Index of the canonical HTML articles.
 ${archiveIndex.map((post) => `- [${post.title}](${origin}${markdownPath(post)}): ${post.description}`).join("\n")}
 
 ## Optional

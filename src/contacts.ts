@@ -1,3 +1,5 @@
+import { archivePath } from "./archive-index";
+
 export interface Contact {
   id: string;
   name: string;
@@ -45,7 +47,7 @@ export const contacts: readonly OrbitalContact[] = [
   {
     id: "archive",
     name: "Archives",
-    href: "/archives/",
+    href: archivePath,
     shape: "compute",
     radius: 9.81,
     inclination: 0.90,

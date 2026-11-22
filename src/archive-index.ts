@@ -1,3 +1,5 @@
+export const archivePath = "/posts/";
+
 export interface PostDetails {
   id: string;
   name: string;

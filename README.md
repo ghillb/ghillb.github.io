@@ -25,7 +25,7 @@ clang --target=wasm32 -msimd128 -O3 -ffp-contract=off -fno-math-errno -nostdlib 
 
 ## Writing
 
-Edit articles in `src/content/` and their metadata in `src/archive-index.ts`. The orbit HUD and the standalone Archives share the same Markdown and dates. Keep the published `path` when updating an existing article. The build generates the Archives, tag pages, feeds, and `sitemap.xml`. Each article has a standalone HTML page with a canonical URL, search and social metadata, and an `index.md` edition linked from `llms.txt`.
+Edit articles in `src/content/` and their metadata in `src/archive-index.ts`. The orbit HUD and the standalone Archives share the same Markdown and dates. Keep the published `path` when updating an existing article. The build generates the Archives at `/posts/`, tag pages, feeds, and `sitemap.xml`. The old `/archives/` URL redirects to `/posts/`. Each article has a standalone HTML page with a canonical URL, search and social metadata, and an `index.md` edition linked from `llms.txt`.
 
 ## Deployment
 
