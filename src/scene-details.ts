@@ -6,7 +6,7 @@ import { shadowToLensSpan, type createOpticalView } from "./optical-view";
 const names = ["Primary black hole", "Secondary black hole", "Gero, astronaut"];
 const astronautIndex = 2;
 const astronautTitle = "Hi, I'm Gero";
-const astronautIntro = "Building dev tools, automations and apps of all kinds.";
+const astronautIntro = "I build dev tools, apps, and all kinds of automations.";
 const remnantName = "Merger remnant";
 const cardId = "scene-details";
 const cardMargin = 14;
