@@ -138,12 +138,13 @@ export function createComet(motion = binaryAt) {
 
   reset();
   return {
-    group, nucleus: comet, dust: dust.points,
+    group, nucleus: comet, dust: dust.points, visitor,
     reset,
     step(tick: number) {
       const time = tick * simulationStep;
       const nextCycle = Math.floor(time / binaryPeriod);
-      if (nextCycle !== cycle) {
+      const relaunched = nextCycle !== cycle;
+      if (relaunched) {
         cycle = nextCycle;
         launch();
       }
@@ -157,9 +158,10 @@ export function createComet(motion = binaryAt) {
         tracer.age += simulationStep;
         if (swallowed(tracer.position, joined)) tracer.age = Infinity;
       }
+      return relaunched;
     },
-    draw(scale: Vector3, height: number, time: number) {
-      comet.position.copy(visitor.position).multiply(scale);
+    draw(scale: Vector3, height: number, { position, time }: { position: Vector3; time: number }) {
+      comet.position.copy(position).multiply(scale);
       comet.rotation.set(time * .74, time * .43, time * .56);
       dust.draw(scale, height, cometLifetime);
     },

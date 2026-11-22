@@ -133,6 +133,7 @@ export function createSimulation(entries: readonly Orbit[], motion = binaryAt) {
   const minor = new Vector3();
   const gravity = createGravityStep(motion);
   let tick = 0;
+  let joined = 0;
 
   function reset() {
     tick = 0;
@@ -141,7 +142,7 @@ export function createSimulation(entries: readonly Orbit[], motion = binaryAt) {
       particles[index].position.copy(state.position);
       particles[index].velocity.copy(state.velocity);
     }
-    motion(0, major, minor);
+    joined = motion(0, major, minor);
   }
   reset();
 
@@ -149,6 +150,7 @@ export function createSimulation(entries: readonly Orbit[], motion = binaryAt) {
     particles, major, minor,
     get tick() { return tick; },
     get time() { return tick * simulationStep; },
+    get joined() { return joined; },
     reset,
     step(external?: ExternalAcceleration) {
       gravity.prepare(tick * simulationStep, simulationStep);
@@ -156,7 +158,7 @@ export function createSimulation(entries: readonly Orbit[], motion = binaryAt) {
         gravity.advance(particle, external?.body === particle ? external : undefined);
       }
       tick++;
-      motion(tick * simulationStep, major, minor);
+      joined = motion(tick * simulationStep, major, minor);
     },
   };
 }

@@ -2,7 +2,7 @@
 
 Personal website with an interactive Three.js binary black hole and a writing archive. The site uses Vite and Bun and is hosted on GitHub Pages.
 
-Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary. Hover over or tap a black hole for simulation details, or the orbiting astronaut for Gero’s bio. Drag to pull the astronaut, then release to let him coast under gravity. Reset restores his starting orbit. Use the orbiter lensing menu to switch between lensed and direct orbiters.
+Hold Merge at the top of the view for two seconds to start the merger. Reset restores the binary. Hover over or tap a black hole for simulation details, or the orbiting astronaut for Gero’s bio. Drag to pull the astronaut, then release to let him coast under gravity. Reset restores his starting orbit. Use the orbiter lensing menu to switch between lensed and direct orbiters. Turn on time dilation in the bottom menu to see slower orbiter clocks and delayed motion during close approaches.
 
 ## Development
 
@@ -12,6 +12,8 @@ bun run dev
 ```
 
 Run `bun run build` to build the complete static site in `dist/`. Run `bun run preview` after building to check the production archive, article URLs, and feed locally. WebGL is the default renderer. Its lensing pass uses the orbiters’ camera depths and splits Messenger’s trail into depth bands. Add `?renderer=webgpu` to try the experimental sky and disk renderer with the orbiters on a separate overlay.
+
+Orbiter time dilation combines the two holes’ Schwarzschild potentials with a speed-dependent clock rate, then approximates the near-horizon delay of outgoing light. It samples the existing trajectories for display and leaves the gravity integrator on its shared coordinate clock.
 
 The WebGL gas integrator uses double-precision WebAssembly SIMD where available and falls back to JavaScript with the same equations. When editing the integrator, update both implementations and regenerate the checked-in kernel with Clang 21 and LLD.
 

@@ -45,7 +45,7 @@
 
       <div id="flight-hud" class="flight-hud" hidden>
         <p class="flight-hint">Drag to orbit · Scroll to zoom</p>
-        <div class="flight-settings" role="group" aria-label="Rendering settings">
+        <div class="flight-settings" role="group" aria-label="Orbit settings">
           <span class="flight-select">
             <select id="disk-style" aria-label="Accretion disk style">
               <option value="classic">Spiral disks</option>
@@ -62,6 +62,12 @@
             <select id="orbiter-lensing" aria-label="Orbiter lensing">
               <option value="lensed">Lensed orbiters</option>
               <option value="direct">Direct orbiters</option>
+            </select>
+          </span>
+          <span class="flight-select">
+            <select id="time-dilation" aria-label="Orbiter time dilation">
+              <option value="off">Time dilation off</option>
+              <option value="on">Time dilation on</option>
             </select>
           </span>
         </div>

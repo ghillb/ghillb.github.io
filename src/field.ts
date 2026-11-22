@@ -16,6 +16,7 @@ import { createMergeControls } from "./merge-controls";
 import { createSceneDetails } from "./scene-details";
 import { astronautOrbit, createAstronaut } from "./astronaut";
 import { createAstronautFlight } from "./astronaut-flight";
+import { createTimeDilation } from "./time-dilation";
 import { summarize, type BenchmarkResult } from "./benchmark";
 import { moveLabel, type LabelPosition } from "./label-motion";
 import type { createWebGpuOptics } from "./webgpu-optics";
@@ -104,6 +105,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const astronaut = createAstronaut();
   const prediction = createGravityStep(merger.motion);
   const comet = createComet(merger.motion);
+  const timeDilation = createTimeDilation(simulation, simulation.particles, comet.visitor);
+  host.dataset.timeDilation = "off";
   const events = new AbortController();
   const listen = { signal: events.signal };
   const controls = createMergeControls(host, events.signal, schedule, () => {
@@ -395,8 +398,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       }
       for (let step = 0; step < steps; step++) {
         hole.gas.step(simulation.tick, merger.started ? merger.gasMotion : undefined);
-        comet.step(simulation.tick);
+        const messengerRelaunched = comet.step(simulation.tick);
         simulation.step(flight.movement);
+        timeDilation.step(messengerRelaunched);
       }
       remaining -= steps * simulationStep;
     }
@@ -416,11 +420,12 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     }
 
     for (const [index, body] of bodies.entries()) {
-      body.satellite.position.copy(body.particle.position).multiply(displayScale);
-      body.satellite.rotation.y = time * (0.14 + index * 0.029);
-      body.satellite.rotation.z = Math.sin(time * 0.34 + index) * 0.10;
+      const pose = timeDilation.orbiter(index);
+      body.satellite.position.copy(pose.position).multiply(displayScale);
+      body.satellite.rotation.y = pose.time * (0.14 + index * 0.029);
+      body.satellite.rotation.z = Math.sin(pose.time * 0.34 + index) * 0.10;
       const locked = highlighted === body.entry.id;
-      body.scan(time, locked);
+      body.scan(pose.time, locked);
       body.orbit.material.opacity = locked ? 0.55 : 0.15;
       for (const [trailIndex, position] of body.history.entries()) {
         point.copy(position).multiply(displayScale);
@@ -434,9 +439,10 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     major.copy(simulation.major).multiply(displayScale);
     minor.copy(simulation.minor).multiply(displayScale);
     waves.draw(age ?? 0, merger.phase, displayScale, mergerOptics?.primaryScale ?? 1);
-    comet.draw(displayScale, height * renderer.getPixelRatio(), time);
-    astronaut.group.position.copy(astronautParticle.position).multiply(displayScale);
-    astronaut.draw(time);
+    comet.draw(displayScale, height * renderer.getPixelRatio(), timeDilation.messenger());
+    const astronautPose = timeDilation.orbiter(contacts.length, flight.dragging);
+    astronaut.group.position.copy(astronautPose.position).multiply(displayScale);
+    astronaut.draw(astronautPose.time);
     flight.draw();
     system.updateMatrixWorld(true);
     orbiters?.readCoverage();
@@ -512,6 +518,11 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     return orbiters?.enabled ? "lensed" : "direct";
   }
 
+  function setTimeDilation(next: "off" | "on") {
+    if (available && !benchmarking) timeDilation.enabled = next === "on";
+    return host.dataset.timeDilation = timeDilation.enabled ? "on" : "off";
+  }
+
   function reset() {
     system.quaternion.identity();
     controls.cancel();
@@ -521,6 +532,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     simulation.reset();
     hole.gas.reset();
     comet.reset();
+    timeDilation.reset();
     orbiters?.clearCoverage();
     labelMotion.fill(undefined);
     hole.invalidate();
@@ -742,5 +754,5 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.domElement.remove();
   }
 
-  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, reset, highlight, dispose, benchmark };
+  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, setTimeDilation, reset, highlight, dispose, benchmark };
 }

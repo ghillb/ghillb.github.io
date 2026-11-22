@@ -24,6 +24,7 @@ const diskStyle = element<HTMLSelectElement>("#disk-style");
 const skyStyle = element<HTMLSelectElement>("#sky-style");
 const orbiterLensingControl = element("#orbiter-lensing-control");
 const orbiterLensing = element<HTMLSelectElement>("#orbiter-lensing");
+const timeDilation = element<HTMLSelectElement>("#time-dilation");
 const flightHud = element("#flight-hud");
 const dialog = element<HTMLDialogElement>("#entry");
 const dialogClose = element<HTMLButtonElement>("#entry-close");
@@ -170,6 +171,9 @@ skyStyle.addEventListener("change", () => {
 orbiterLensing.addEventListener("change", () => {
   if (field) orbiterLensing.value = field.setOrbiterLensing(orbiterLensing.value === "direct" ? "direct" : "lensed");
 });
+timeDilation.addEventListener("change", () => {
+  if (field) timeDilation.value = field.setTimeDilation(timeDilation.value === "on" ? "on" : "off");
+});
 motionPreference.addEventListener("change", (event) => {
   paused = event.matches;
   updateMotion();
@@ -308,6 +312,7 @@ async function initialize() {
     if (scene.dataset.diskStyle) diskStyle.value = scene.dataset.diskStyle;
     skyStyle.value = "crisp";
     orbiterLensing.value = scene.dataset.orbiterLensing ?? "lensed";
+    timeDilation.value = field.setTimeDilation(timeDilation.value === "on" ? "on" : "off");
     orbiterLensingControl.hidden = !!webgpu;
     scene.dataset.renderer = webgpu?.kind ?? "webgl";
     scene.dataset.quality = webgpu?.highQuality ? "high" : "standard";
