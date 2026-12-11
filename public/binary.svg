@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 226" fill="none">
+  <defs>
+    <linearGradient id="plasma">
+      <stop stop-color="#f49047" stop-opacity=".12"/>
+      <stop offset=".38" stop-color="#ffac59"/>
+      <stop offset=".64" stop-color="#ffdfa7"/>
+      <stop offset="1" stop-color="#ff914e" stop-opacity=".4"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#ffbb74" stop-opacity=".5"/>
+      <stop offset=".35" stop-color="#da843c" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#ff752e" stop-opacity="0"/>
+    </radialGradient>
+    <g id="ring" stroke="url(#plasma)">
+      <ellipse rx="121" ry="15"/>
+      <ellipse rx="109" ry="13.5" opacity=".8"/>
+      <ellipse rx="86" ry="10" opacity=".6"/>
+      <ellipse rx="67" ry="8" opacity=".9"/>
+      <ellipse rx="54" ry="6" stroke-width="2"/>
+    </g>
+    <g id="lens">
+      <circle r="104" fill="url(#aura)"/>
+      <use href="#ring"/>
+      <circle r="43" fill="#080b12" stroke="url(#plasma)" stroke-width="1.5"/>
+      <circle r="39" stroke="#ffd394" stroke-width=".6"/>
+      <path d="M-91 8C-34 12-55-52 0-52S34 12 91 8M-87 5C-29 12-54-60 0-60S29 12 87 5" stroke="url(#plasma)"/>
+      <path d="M-74-7C-30-13-41 46 0 46S30-13 74-7" stroke="url(#plasma)" opacity=".8"/>
+      <path d="M-121 0a121 15 0 0 0 242 0M-109 0a109 13.5 0 0 0 218 0M-86 0a86 10 0 0 0 172 0M-67 0a67 8 0 0 0 134 0M-54 0a54 6 0 0 0 108 0" stroke="url(#plasma)"/>
+      <path d="M-74 0Q0 9 74 0Q0 2-74 0" fill="#ffe5bd"/>
+      <circle r="68" stroke="#ffd7a3" stroke-opacity=".5" stroke-dasharray="1 5"/>
+    </g>
+    <path id="cross" d="M0-5v10M-5 0H5" stroke="#ffcc96"/>
+  </defs>
+  <g transform="translate(217 116) rotate(-17)" stroke="#b5d5ff" stroke-width=".7">
+    <ellipse rx="203" ry="76" opacity=".34"/>
+    <ellipse rx="192" ry="70" opacity=".6" stroke-dasharray="1 6"/>
+    <ellipse rx="147" ry="52" opacity=".27"/>
+    <path d="M-221 0H218M0-85V86" opacity=".34"/>
+    <circle cx="-147" r="3" fill="#c6dfff"/>
+    <circle cx="203" r="3" fill="#ffb772" stroke="none"/>
+  </g>
+  <use href="#lens" transform="translate(114 152) rotate(14) scale(.53)"/>
+  <use href="#lens" transform="translate(281 97) rotate(-18)"/>
+  <use href="#cross" x="83" y="52"/>
+  <use href="#cross" x="187" y="86"/>
+  <use href="#cross" x="363" y="161"/>
+  <g fill="#bfdfff">
+    <circle cx="50" cy="79" r="1"/><circle cx="107" cy="34" r="1.8"/>
+    <circle cx="159" cy="179" r="1"/><circle cx="348" cy="200" r="1.4"/>
+    <circle cx="402" cy="126" r="2"/><circle cx="183" cy="43" r="1"/>
+    <circle cx="34" cy="114" r="1.7"/><circle cx="303" cy="187" r="1.3"/>
+  </g>
+</svg>

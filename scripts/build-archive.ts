@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { archiveIndex, archivePath, displayDate, type PostDetails } from "../src/archive-index";
 import { escapeMarkup, renderArticle } from "./render-article";
@@ -6,6 +6,11 @@ import { escapeMarkup, renderArticle } from "./render-article";
 const origin = "https://gerohillebrandt.de";
 const feedTitle = "Gero Hillebrandt";
 const description = "Writing about software, machine learning, and personal projects.";
+
+// Reuse the exact Latin font asset already emitted for the simulation.
+const latin = (await readdir("dist/assets")).find((file) => file.startsWith("space-grotesk-latin-wght-normal-") && file.endsWith(".woff2"));
+if (!latin) throw new Error("Missing Space Grotesk asset. Build the homepage first.");
+await copyFile("node_modules/@fontsource-variable/space-grotesk/LICENSE", "dist/space-grotesk.LICENSE.txt");
 
 async function write(path: string, contents: string) {
   const file = join("dist", path);
@@ -27,7 +32,7 @@ function date(post: PostDetails) {
 
 function postLinks(posts: readonly PostDetails[]) {
   return `<ul class="entries">${posts.map((post) =>
-    `<li><a href="${post.path}">${escapeMarkup(post.title)}</a> ${date(post)}</li>`,
+    `<li><a href="${post.path}">${date(post)}<strong>${escapeMarkup(post.title)}</strong><span>${escapeMarkup(post.description)}</span></a></li>`,
   ).join("\n")}</ul>`;
 }
 
@@ -64,6 +69,9 @@ function page(path: string, title: string, summary: string, body: string, post?:
   <link rel="icon" href="/favicon-orbit.png">
   <link rel="alternate" type="application/rss+xml" title="${feedTitle}" href="/index.xml">
   <link rel="describedby" href="/llms.txt">
+  <style>
+    @font-face { font-family: "Space Grotesk Variable"; font-weight: 300 700; font-display: swap; src: url("/assets/${latin}") format("woff2"); }
+  </style>
   <link rel="stylesheet" href="/reading.css">
   <meta property="og:type" content="${post ? "article" : "website"}">
   <meta property="og:site_name" content="${feedTitle}">
@@ -71,13 +79,22 @@ function page(path: string, title: string, summary: string, body: string, post?:
   <meta property="og:description" content="${escapeMarkup(summary)}">
   <meta property="og:url" content="${canonical}">${articleMetadata}
 </head>
-<body>
+<body class="reading">
   <nav aria-label="Site navigation">
-    <a href="/">Orbit</a> <a href="${archivePath}">Archives</a> <a href="/tags/">Tags</a>
+    <a href="/" class="home" aria-label="Gero Hillebrandt — Orbit" title="Back to orbit">
+      <img src="/orbit.svg" width="46" height="38" alt="">
+    </a>
+    <a href="${archivePath}"${path === archivePath ? ' aria-current="page"' : ""}>Archives</a>
+    <a href="/tags/"${path === "/tags/" ? ' aria-current="page"' : ""}>Tags</a>
   </nav>
   <main>
     ${body}
   </main>
+  <footer>
+    <a href="/">← Back to orbit</a>
+    <a href="${archivePath}">Archives</a>
+    <a href="/index.xml">RSS</a>
+  </footer>
 </body>
 </html>
 `);
@@ -90,11 +107,10 @@ const articles = await Promise.all(archiveIndex.map(async (post) => {
 
 for (const { post, source, html } of articles) {
   await page(post.path, post.title, post.description, `<article>
-    <p class="byline">${date(post)} · <a href="/">${feedTitle}</a></p>
+    <p class="byline">${date(post)} · <a href="/">${feedTitle}</a><a href="/#${post.id}">Read in orbit ↗</a></p>
     <h1>${escapeMarkup(post.title)}</h1>
-    <p><a href="/#${post.id}">Read in orbit</a></p>
-    <img src="${post.cover.src}" alt="${escapeMarkup(post.cover.alt)}">
-    ${html}
+    <img class="cover" src="${post.cover.src}" alt="${escapeMarkup(post.cover.alt)}">
+    <div class="prose">${html}</div>
     <p class="tags">${post.tags.map((tag) => `<a rel="tag" href="${tagPath(tag)}">${escapeMarkup(tag)}</a>`).join(" ")}</p>
   </article>`, post);
   await write(markdownPath(post), `# ${post.title}
@@ -108,13 +124,13 @@ ${source.trimEnd()}
 }
 
 const tags = [...new Set(archiveIndex.flatMap((post) => post.tags))].sort();
-await page(archivePath, "Archives", description, `<h1>Archives</h1><p>${description}</p>${postLinks(archiveIndex)}`);
-await page("/tags/", "Tags", "Browse Gero Hillebrandt’s writing by topic.", `<h1>Tags</h1><ul class="tags">${tags.map((tag) =>
+await page(archivePath, "Archives", description, `<header><h1>Archives</h1><p>${description}</p></header>${postLinks(archiveIndex)}`);
+await page("/tags/", "Tags", "Browse Gero Hillebrandt’s writing by topic.", `<header><h1>Tags</h1></header><ul class="tags">${tags.map((tag) =>
   `<li><a href="${tagPath(tag)}">${escapeMarkup(tag)}</a></li>`,
 ).join(" ")}</ul>`);
 for (const tag of tags) {
   await page(tagPath(tag), tag, `Articles by ${feedTitle} tagged “${tag}”.`,
-    `<h1>${escapeMarkup(tag)}</h1>${postLinks(archiveIndex.filter((post) => post.tags.includes(tag)))}`);
+    `<header><h1>${escapeMarkup(tag)}</h1></header>${postLinks(archiveIndex.filter((post) => post.tags.includes(tag)))}`);
 }
 
 for (const path of ["/archives/", "/categories/", "/search/"]) {
