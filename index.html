@@ -29,18 +29,20 @@
         }
       }
     </script>
+    <link rel="stylesheet" href="/reading.css">
   </head>
   <body>
     <main class="observatory" aria-label="Gero Hillebrandt">
       <div class="starfield" aria-hidden="true"></div>
-      <div id="scene" class="scene"></div>
-      <div class="atmosphere" aria-hidden="true"></div>
+      <div id="scene" class="scene">
+        <div class="atmosphere" aria-hidden="true"></div>
+      </div>
       <div class="hud-frame" aria-hidden="true"></div>
 
       <header class="top-hud">
         <div class="site-identity">
-          <button type="button" id="site-mark" class="site-mark" aria-label="Site address" title="gerohillebrandt.de" aria-describedby="site-tooltip" aria-expanded="false" aria-controls="site-tooltip">
-            <span class="identity-mark" aria-hidden="true"></span>
+          <button type="button" id="site-mark" class="site-mark" aria-label="Gero Hillebrandt, site address" title="gerohillebrandt.de" aria-describedby="site-tooltip" aria-expanded="false" aria-controls="site-tooltip">
+            <img class="identity-mark" src="/orbit.svg" width="48" height="40" alt="">
           </button>
           <span id="site-tooltip" class="site-tooltip" role="tooltip" hidden>gerohillebrandt.de</span>
         </div>
@@ -49,10 +51,10 @@
             <span class="pause-icon" aria-hidden="true"></span>
           </button>
           <button type="button" id="reset" class="hud-button" aria-label="Reset view" title="Reset view" hidden>
-            <span class="reset-icon" aria-hidden="true">↺</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1.4 7M4 4.5V10h5.5"/></svg>
           </button>
           <button type="button" id="contacts-toggle" class="hud-button" aria-label="Contacts" title="Contacts" aria-expanded="false" aria-controls="contacts-list">
-            <span class="link-icon" aria-hidden="true"></span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 14.5 5-5M8.2 10.3l-2.7 2.6a4 4 0 1 0 5.6 5.6l2.6-2.7M10.3 8.2l2.6-2.7a4 4 0 1 1 5.6 5.6l-2.7 2.6"/></svg>
           </button>
         </div>
       </header>
@@ -64,34 +66,47 @@
       </nav>
 
       <div id="flight-hud" class="flight-hud" hidden>
-        <p class="flight-hint">Drag to orbit · Scroll to zoom</p>
+        <p class="flight-hint"><span>Drag to orbit</span><span>Scroll to zoom</span></p>
         <div class="flight-settings" role="group" aria-label="Orbit settings">
           <span class="flight-select">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(-28 12 12)"><ellipse cx="12" cy="12" rx="11" ry="3"/><path d="M6 9a6.6 6.6 0 0 1 12 0M6 15a6.6 6.6 0 0 0 12 0"/></g></svg>
             <select id="disk-style" aria-label="Accretion disk style">
               <option value="classic">Spiral disks</option>
               <option value="tidal" selected>Classic disks</option>
             </select>
           </span>
           <span class="flight-select">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5C9 11 8 12 2 13c6 1 7 2 8 8 1-6 2-7 8-8-6-1-7-2-8-8ZM18 2v6m-3-3h6m-2 12v4m-2-2h4"/></svg>
             <select id="sky-style" aria-label="Star background style">
               <option value="crisp">Pinpoint stars</option>
               <option value="classic">Classic stars</option>
             </select>
           </span>
+          <span id="galaxy-control" class="flight-select">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c-1-8-15-9-17 0a6 6 0 0 0 10 5 4 4 0 0 0-5-6M2 14c1 8 15 9 17 0a6 6 0 0 0-10-5 4 4 0 0 0 5 6"/><circle cx="12" cy="12" r="1"/></svg>
+            <button type="button" id="galaxy-toggle" class="intensity-toggle" aria-expanded="false" aria-controls="galaxy-panel">Galaxy glow</button>
+            <span id="galaxy-panel" class="intensity-panel" hidden>
+              <input id="galaxy-intensity" class="intensity" type="range" min="0" max="100" value="12" aria-labelledby="galaxy-toggle">
+              <span id="galaxy-level" class="intensity-level" aria-hidden="true">12%</span>
+            </span>
+          </span>
           <span id="orbiter-lensing-control" class="flight-select" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.3"/><path d="M2 12h2m16 0h2M12 2v2m0 16v2"/></svg>
             <select id="orbiter-lensing" aria-label="Orbiter lensing">
               <option value="lensed">Lensed orbiters</option>
               <option value="direct">Direct orbiters</option>
             </select>
           </span>
           <span id="jet-control" class="flight-select">
-            <button type="button" id="jet-toggle" aria-expanded="false" aria-controls="jet-panel">Jet intensity</button>
-            <span id="jet-panel" hidden>
-              <input id="jet-intensity" type="range" min="0" max="100" value="50" aria-labelledby="jet-toggle">
-              <span id="jet-level" aria-hidden="true">50%</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m4 18 5-4m-3 6 4-5M14 9l4-5m-3 6 5-4M7 17l10-10M6 8l10 10M8 6l10 10"/></svg>
+            <button type="button" id="jet-toggle" class="intensity-toggle" aria-expanded="false" aria-controls="jet-panel">Jet intensity</button>
+            <span id="jet-panel" class="intensity-panel" hidden>
+              <input id="jet-intensity" class="intensity" type="range" min="0" max="100" value="50" aria-labelledby="jet-toggle">
+              <span id="jet-level" class="intensity-level" aria-hidden="true">50%</span>
             </span>
           </span>
           <span class="flight-select">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <select id="time-dilation" aria-label="Orbiter time dilation">
               <option value="off">Time dilation off</option>
               <option value="on">Time dilation on</option>
@@ -123,8 +138,8 @@
       <div class="entry-scroll" id="entry-scroll">
         <p class="entry-date" id="entry-date"></p>
         <h2 id="entry-title" tabindex="-1" autofocus></h2>
-        <ul id="archive-posts" class="archive-posts" aria-label="Blog posts"></ul>
-        <div class="entry-text" id="entry-text"></div>
+        <ul id="archive-posts" class="entries" aria-label="Blog posts"></ul>
+        <div class="prose" id="entry-text"></div>
         <a id="entry-standalone" class="entry-standalone" hidden>Open article page</a>
       </div>
     </dialog>

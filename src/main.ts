@@ -24,11 +24,6 @@ const diskStyle = element<HTMLSelectElement>("#disk-style");
 const skyStyle = element<HTMLSelectElement>("#sky-style");
 const orbiterLensingControl = element("#orbiter-lensing-control");
 const orbiterLensing = element<HTMLSelectElement>("#orbiter-lensing");
-const jetControl = element("#jet-control");
-const jetToggle = element<HTMLButtonElement>("#jet-toggle");
-const jetPanel = element("#jet-panel");
-const jetIntensity = element<HTMLInputElement>("#jet-intensity");
-const jetLevel = element("#jet-level");
 const timeDilation = element<HTMLSelectElement>("#time-dilation");
 const flightHud = element("#flight-hud");
 const dialog = element<HTMLDialogElement>("#entry");
@@ -144,13 +139,15 @@ addContact(cometContact);
 for (const post of posts) {
   const row = document.createElement("li");
   const link = document.createElement("a");
-  const name = document.createElement("span");
-  const published = document.createElement("span");
+  const name = document.createElement("strong");
+  const published = document.createElement("time");
+  const summary = document.createElement("span");
   name.textContent = post.title;
-  published.className = "entry-date";
+  summary.textContent = post.description;
+  published.dateTime = post.published;
   published.textContent = post.date;
   link.href = post.path;
-  link.append(name, published);
+  link.append(published, name, summary);
   row.append(link);
   archivePosts.append(row);
   postLinks.set(post.id, link);
@@ -160,7 +157,6 @@ for (const post of posts) {
 contactsToggle.addEventListener("click", () => showContacts(contactsList.hidden));
 siteMark.addEventListener("click", () => showSiteTooltip(siteTooltip.hidden));
 window.addEventListener("pointerdown", (event) => {
-  if (!jetPanel.hidden && event.target instanceof Node && !jetControl.contains(event.target)) showJets(false);
   if (!siteTooltip.hidden && event.target instanceof Node
     && !siteMark.contains(event.target) && !siteTooltip.contains(event.target)) showSiteTooltip(false);
 });
@@ -179,56 +175,86 @@ orbiterLensing.addEventListener("change", () => {
   if (field) orbiterLensing.value = field.setOrbiterLensing(orbiterLensing.value === "direct" ? "direct" : "lensed");
 });
 
-function positionJetPanel() {
-  const button = jetToggle.getBoundingClientRect();
-  const inset = jetPanel.offsetWidth / 2 + 10;
-  const center = Math.max(inset, Math.min(innerWidth - inset, button.left + button.width / 2));
-  jetPanel.style.left = (center - button.left) + "px";
-  // Keep the slider above all rows when the HUD wraps.
-  jetPanel.style.setProperty("--bridge", (button.top - flightHud.getBoundingClientRect().top) + "px");
-}
+let openIntensity: ((open: boolean) => void) | undefined;
 
-function showJets(open: boolean) {
-  jetPanel.hidden = !open;
-  jetToggle.setAttribute("aria-expanded", String(open));
-  if (open) positionJetPanel();
-}
+function intensityControl(id: "jet" | "galaxy", change: (level: number) => void) {
+  const control = element(`#${id}-control`);
+  const toggle = element<HTMLButtonElement>(`#${id}-toggle`);
+  const panel = element(`#${id}-panel`);
+  const input = element<HTMLInputElement>(`#${id}-intensity`);
+  const value = element(`#${id}-level`);
 
-jetControl.addEventListener("pointerenter", (event) => {
-  if (event.pointerType === "mouse") showJets(true);
-});
-jetControl.addEventListener("pointerleave", (event) => {
-  if (event.pointerType === "mouse" && !jetControl.querySelector(":focus-visible")) showJets(false);
-});
-jetToggle.addEventListener("focus", () => {
-  if (jetToggle.matches(":focus-visible")) showJets(true);
-});
-jetToggle.addEventListener("click", (event) => {
-  if (event.detail === 0) {
-    showJets(true);
-    jetIntensity.focus();
-  } else {
-    const mouse = event instanceof PointerEvent && event.pointerType === "mouse";
-    showJets(mouse || jetPanel.hidden);
+  function position() {
+    if (panel.hidden) return;
+    const button = toggle.getBoundingClientRect();
+    const inset = panel.offsetWidth / 2 + 10;
+    const center = Math.max(inset, Math.min(innerWidth - inset, button.left + button.width / 2));
+    panel.style.left = (center - button.left) + "px";
+    panel.style.setProperty("--bridge", (button.top - flightHud.getBoundingClientRect().top) + "px");
   }
-});
-jetControl.addEventListener("focusout", (event) => {
-  if (!(event.relatedTarget instanceof Node && jetControl.contains(event.relatedTarget))) showJets(false);
-});
-window.addEventListener("resize", () => {
-  if (!jetPanel.hidden) positionJetPanel();
-});
 
-function updateJets() {
-  const level = jetIntensity.valueAsNumber;
-  const percent = level + "%";
-  jetLevel.textContent = percent;
-  jetIntensity.setAttribute("aria-valuetext", percent);
-  jetIntensity.style.setProperty("--level", percent);
-  // Cubic response keeps the original radiance at halfway and reaches 8x at full power.
-  field?.setJetIntensity((level / 50) ** 3);
+  function show(open: boolean) {
+    if (open && openIntensity !== show) {
+      openIntensity?.(false);
+      openIntensity = show;
+    } else if (!open && openIntensity === show) {
+      openIntensity = undefined;
+    }
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) position();
+  }
+
+  function update() {
+    const percent = input.value + "%";
+    value.textContent = percent;
+    input.setAttribute("aria-valuetext", percent);
+    input.style.setProperty("--level", percent);
+    change(input.valueAsNumber / 50);
+  }
+
+  control.addEventListener("pointerenter", (event) => {
+    if (flightHud.querySelector(".intensity:focus-visible")) return;
+    if (event.pointerType === "mouse") show(true);
+  });
+  control.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !control.querySelector(":focus-visible")) show(false);
+  });
+  toggle.addEventListener("focus", () => {
+    if (toggle.matches(":focus-visible")) show(true);
+  });
+  toggle.addEventListener("click", (event) => {
+    if (event.detail === 0) {
+      show(true);
+      input.focus();
+    } else {
+      const mouse = event instanceof PointerEvent && event.pointerType === "mouse";
+      show(mouse || panel.hidden);
+    }
+  });
+  control.addEventListener("focusout", (event) => {
+    if (!(event.relatedTarget instanceof Node && control.contains(event.relatedTarget))) show(false);
+  });
+  window.addEventListener("pointerdown", (event) => {
+    if (!panel.hidden && event.target instanceof Node && !control.contains(event.target)) show(false);
+  });
+  window.addEventListener("resize", position);
+  input.addEventListener("input", update);
+  return {
+    update,
+    dismiss() {
+      if (panel.hidden) return false;
+      if (control.contains(document.activeElement)) toggle.focus();
+      show(false);
+      return true;
+    },
+  };
 }
-jetIntensity.addEventListener("input", updateJets);
+
+// Both sliders reproduce the original brightness at their midpoint.
+const jets = intensityControl("jet", (level) => field?.setJetIntensity(level));
+const galaxy = intensityControl("galaxy", (level) => field?.setGalaxyIntensity(level ** 2));
+
 timeDilation.addEventListener("change", () => {
   if (field) timeDilation.value = field.setTimeDilation(timeDilation.value === "on" ? "on" : "off");
 });
@@ -323,10 +349,8 @@ window.addEventListener("popstate", routeChanged);
 window.addEventListener("hashchange", routeChanged);
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || dialog.open) return;
-  if (!jetPanel.hidden) {
-    if (jetControl.contains(document.activeElement)) jetToggle.focus();
-    showJets(false);
-  } else if (!siteTooltip.hidden) {
+  if (galaxy.dismiss() || jets.dismiss()) return;
+  if (!siteTooltip.hidden) {
     showSiteTooltip(false);
   } else if (!contactsList.hidden) {
     showContacts(false);
@@ -362,7 +386,8 @@ async function initialize() {
     if (scene.dataset.diskStyle) diskStyle.value = scene.dataset.diskStyle;
     skyStyle.value = "crisp";
     orbiterLensing.value = scene.dataset.orbiterLensing ?? "lensed";
-    updateJets();
+    jets.update();
+    galaxy.update();
     timeDilation.value = field.setTimeDilation(timeDilation.value === "on" ? "on" : "off");
     orbiterLensingControl.hidden = !!webgpu;
     scene.dataset.renderer = webgpu?.kind ?? "webgl";

@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, LineBasicMaterial,
   Line, LineSegments, Material, MathUtils, Mesh, PerspectiveCamera, Points, PointsMaterial,
   Quaternion, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
@@ -7,6 +7,7 @@ import { cometContact, contacts, hologramColor } from "./contacts";
 import { createBlackHole } from "./black-hole";
 import { createOrbiterImages } from "./orbiter-images";
 import { createGravityStep, createSimulation, orbitalRate, sampleOrbit, simulationStep } from "./dynamics";
+import { composeView, projectOrbit } from "./projection";
 import { createSatellite } from "./satellite";
 import type { DiskStyle } from "./gas";
 import { createComet } from "./comet";
@@ -18,7 +19,7 @@ import { astronautOrbit, createAstronaut } from "./astronaut";
 import { createAstronautFlight } from "./astronaut-flight";
 import { createTimeDilation } from "./time-dilation";
 import { summarize, type BenchmarkResult } from "./benchmark";
-import { moveLabel, type LabelPosition } from "./label-motion";
+import { clearPath, moveLabel, placeLabel, type Anchor, type LabelBounds, type LabelPosition } from "./label-motion";
 import type { createWebGpuOptics } from "./webgpu-optics";
 
 type WebGpuOptics = Awaited<ReturnType<typeof createWebGpuOptics>>;
@@ -34,68 +35,24 @@ interface FieldOptions {
 
 const trailSize = 36;
 const pathSize = 168;
-const orbitColor = "#c98a56";
+const orbitColor = "#ebc69e";
 
-interface LabelBounds {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-interface LabelPlacement {
-  side: "left" | "right";
-  shift: number;
-}
-
-interface LabelMotion extends LabelPlacement, LabelPosition {
+interface LabelMotion extends LabelPosition {
+  slot: number;
   anchorX: number;
   anchorY: number;
   displayedSize: number;
 }
 
-function placeLabel(
-  x: number, y: number, hitSize: number, labelWidth: number, labelHeight: number, width: number, height: number,
-  labelBottom: number, placed: LabelBounds[], preferredShift: number, previous?: LabelPlacement,
-) {
-  const outward = x < width / 2 ? "left" : "right";
-  const other = outward === "left" ? "right" : "left";
-  const offsets = [preferredShift, preferredShift - 20, preferredShift + 20, preferredShift - 34, preferredShift + 34];
-  let best: LabelPlacement & { score: number; bounds: LabelBounds } = { side: outward, shift: 0, score: Infinity, bounds: { left: 0, right: 0, top: 0, bottom: 0 } };
-
-  for (const side of [outward, other] as const) {
-    const left = side === "left" ? x - hitSize / 2 - 7 - labelWidth : x + hitSize / 2 + 7;
-    for (const shift of offsets) {
-      const centerY = y + shift;
-      const bounds = { left, right: left + labelWidth, top: centerY - labelHeight / 2, bottom: centerY + labelHeight / 2 };
-      const viewportOverlap = Math.max(0, 9 - left, bounds.right - width + 9, 76 - bounds.top, bounds.bottom - labelBottom);
-      const dx = left + labelWidth / 2 - width / 2;
-      const dy = centerY - height / 2 + dx * .12;
-      const apertureDistance = Math.hypot(dx / (width * .34), dy / (height * .25));
-      const contentOverlap = Math.max(0, 1 - apertureDistance);
-      const collision = placed.some((label) => label.left < bounds.right + 6 && label.right > left - 6
-        && label.top < bounds.bottom + 4 && label.bottom > bounds.top - 4);
-      // Keep the current layout through small changes around the center or a neighboring label.
-      const changeCost = previous
-        ? (side === previous.side ? 0 : 32) + (shift === previous.shift ? 0 : 8)
-        : (side === outward ? 0 : 3);
-      const score = viewportOverlap * 9 + contentOverlap * 44 + (collision ? 36 : 0)
-        + Math.abs(shift - preferredShift) * .4 + changeCost;
-      if (score < best.score) best = { side, shift, score, bounds };
-    }
-  }
-
-  return best;
-}
-
-
 export function createField(host: HTMLElement, options: FieldOptions) {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
   renderer.autoClear = false;
   const scene = new Scene();
-  const camera = new PerspectiveCamera(41, 1, 0.1, 92);
+  const camera = new PerspectiveCamera(26, 1, 0.1, 92);
   const system = new Group();
-  const compact = host.clientWidth < 680;
+  system.rotation.set(.39, -.12, .22, "ZXY");
+  const homeOrientation = system.quaternion.clone();
+  let compact = false;
   const webgpu = options.webgpu;
   const hole = webgpu ?? createBlackHole();
   if (webgpu) host.append(webgpu.canvas);
@@ -129,15 +86,15 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     trailColors.set([trailColor.r * fade, trailColor.g * fade, trailColor.b * fade], index * 3);
   }
   const trailMaterial = new PointsMaterial({
-    vertexColors: true, size: 0.029, blending: AdditiveBlending, transparent: true, depthWrite: false,
+    vertexColors: true, size: 0.034, blending: AdditiveBlending, transparent: true, depthWrite: false,
   });
-  const stepsMaterial = new LineBasicMaterial({ color: hologramColor, opacity: 0.15, transparent: true, depthWrite: false });
+  const stepsMaterial = new LineBasicMaterial({ color: hologramColor, opacity: 0.24, transparent: true, depthWrite: false });
   hole.fadeGuide(stepsMaterial);
   const bodies = contacts.map((entry, index) => {
     const { group: satellite, scan } = createSatellite(entry);
     const orbit = new Line(
       new BufferGeometry(),
-      new LineBasicMaterial({ color: orbitColor, opacity: 0.15, transparent: true, depthWrite: false }),
+      new LineBasicMaterial({ color: orbitColor, opacity: 0.24, transparent: true, depthWrite: false }),
     );
     hole.fadeGuide(orbit.material);
     const ticks = new LineSegments(new BufferGeometry(), stepsMaterial);
@@ -175,7 +132,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const orbiters = "setOrbiters" in hole ? createOrbiterImages(scene, [
     ...bodies.map(({ satellite, entry }) => ({ object: satellite, radius: entry.size * 1.3, additive: true })),
-    { object: comet.nucleus, radius: cometContact.size * .64, additive: false },
+    { object: comet.nucleus, radius: cometContact.size * 1.65, additive: false },
     { object: astronaut.group, radius: 1.4 * astronaut.group.scale.x, additive: false },
   ], comet.dust, [astronaut.light, astronaut.fill], schedule) : undefined;
   if (orbiters && "setOrbiters" in hole) hole.setOrbiters(orbiters);
@@ -211,14 +168,17 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   let skyStyle: "crisp" | "classic" = "crisp";
   host.dataset.skyStyle = skyStyle;
   let available = true;
-  let narrow = 0;
   let width = 0;
   let height = 0;
-  let labelBottom = 0;
+  const area: LabelBounds = { left: 10, right: 0, top: 0, bottom: 0 };
+  const anchors = projectedContacts.map(() => ({ x: 0, y: 0, size: 0, displayedSize: 0 }));
   let highlighted: string | null = null;
 
   function measureHud() {
-    labelBottom = options.flightHud.hidden ? height - 47 : options.flightHud.offsetTop - 4;
+    area.right = width - 10;
+    const header = controls.button.hidden ? controls.status : controls.button;
+    area.top = header.offsetTop + header.offsetHeight + 8;
+    area.bottom = options.flightHud.hidden ? height - 47 : options.flightHud.offsetTop - 9;
     schedule();
   }
 
@@ -229,10 +189,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     measureHud();
     labelMotion.fill(undefined);
 
+    compact = width < 680;
     const aspect = width / height;
-    narrow = MathUtils.clamp((1.26 - aspect) / 0.8, 0, 1);
-    const worldWidth = Math.max(MathUtils.lerp(21.5, 16.4, narrow), aspect * 11.8);
-    displayScale.set(MathUtils.lerp(1, .68, narrow), MathUtils.lerp(.74, 1.14, narrow), 1);
+    const worldWidth = composeView(aspect, displayScale, height);
     camera.aspect = aspect;
     camera.position.z = worldWidth / (2 * aspect * Math.tan(MathUtils.degToRad(camera.fov / 2)));
     camera.zoom = zoom;
@@ -247,7 +206,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function updateGuides() {
     for (const body of bodies) {
-      const displayPath = body.path.map((position) => position.clone().multiply(displayScale));
+      const displayPath = body.path.map((position) => projectOrbit(position.clone(), displayScale));
       body.orbit.geometry.setFromPoints(displayPath);
       body.orbit.geometry.computeBoundingSphere();
       const tickVertices: Vector3[] = [];
@@ -276,12 +235,14 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }
 
   function updateResolution(dt: number) {
-    if (dt <= 0 || dt > 300 || pointers.size) return;
-    averageMs = MathUtils.lerp(averageMs, dt, .08);
+    if (dt <= 0 || pointers.size) return;
+    // Saturate long frames so that very slow devices can still leave full resolution.
+    averageMs = MathUtils.lerp(averageMs, Math.min(dt, 100), .08);
     slowFrames = averageMs > 38 ? slowFrames + 1 : 0;
     fastFrames = averageMs < 21 ? fastFrames + 1 : 0;
     if (slowFrames >= 12) {
-      beautyScale = Math.max(.56, beautyScale - .13);
+      const floor = averageMs > 64 ? .46 : .56;
+      if (beautyScale > floor) beautyScale = Math.max(floor, beautyScale - .13);
       slowFrames = 0;
     }
     if (fastFrames >= 42) {
@@ -292,6 +253,13 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function positionTargets(elapsed: number) {
     const placed: LabelBounds[] = [];
+    const obstacles: LabelBounds[] = [];
+    function avoid({ x, y, size }: Anchor, radius: number) {
+      if (!size) return;
+      obstacles.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
+    }
+    for (const body of details.anchors) avoid(body, body.size * .64);
+    if (details.readout) obstacles.push(details.readout);
     const fraction = reducedMotion.matches ? 1 : -Math.expm1(-Math.min(elapsed, 35) / 55);
     let settling = false;
 
@@ -322,23 +290,34 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       const displayedSize = previous && Math.abs(previous.displayedSize - visibleSize) >= .25
         ? MathUtils.lerp(previous.displayedSize, visibleSize, fraction) : visibleSize;
       const hitSize = Math.max(46, displayedSize + 7);
+      const anchor = anchors[index];
+      anchor.x = x;
+      anchor.y = y;
+      anchor.size = hitSize;
+      avoid(anchor, hitSize * .5);
+      anchor.displayedSize = displayedSize;
+      settling ||= displayedSize !== visibleSize;
+    }
+
+    for (const [index, { target, entry }] of projectedContacts.entries()) {
+      if (!target || target.hidden) continue;
+      const previous = labelMotion[index];
+      const { x, y, size: hitSize, displayedSize } = anchors[index];
       const element = labels[index];
       const size = element ? labelSizes.get(element) : undefined;
       const labelWidth = size?.width ?? entry.name.length * (width <= 680 ? 7.1 : 7.8) + 29;
       const labelHeight = size?.height ?? 28;
       const halfWidth = labelWidth / 2;
       const halfHeight = labelHeight / 2;
-      const minX = 9 + halfWidth;
-      const maxX = Math.max(minX, width - 9 - halfWidth);
-      const minY = 76 + halfHeight;
-      const maxY = Math.max(minY, labelBottom - halfHeight);
-      const label = placeLabel(x, y, hitSize, labelWidth, labelHeight, width, height, labelBottom, placed,
-        entry.id === cometContact.id ? -24 : 0, previous);
-      const aimX = MathUtils.clamp(label.bounds.left + halfWidth, minX, maxX);
-      const aimY = MathUtils.clamp(y + label.shift, minY, maxY);
+      const minX = area.left + halfWidth;
+      const maxX = Math.max(minX, area.right - halfWidth);
+      const minY = area.top + halfHeight;
+      const maxY = Math.max(minY, area.bottom - halfHeight);
+      const goal = placeLabel(anchors[index], halfWidth, halfHeight, area, obstacles, placed, previous);
+      const { x: aimX, y: aimY, slot } = goal;
       const jumped = previous && Math.hypot(x - previous.anchorX, y - previous.anchorY) > 96;
       const motion: LabelMotion = !previous || reducedMotion.matches || jumped
-        ? { x: aimX, y: aimY, vx: 0, vy: 0, anchorX: x, anchorY: y, displayedSize, side: label.side, shift: label.shift }
+        ? { x: aimX, y: aimY, vx: 0, vy: 0, anchorX: x, anchorY: y, displayedSize, slot }
         : previous;
       moveLabel(motion, aimX, aimY, elapsed);
 
@@ -354,6 +333,11 @@ export function createField(host: HTMLElement, options: FieldOptions) {
         motion.x += gapX * correction;
         motion.y += gapY * correction;
       }
+      // Sliding past one object can push the label into a previous neighbor.
+      for (let pass = 0; pass < 2; pass++) {
+        clearPath(motion, goal, halfWidth, halfHeight, obstacles);
+        clearPath(motion, goal, halfWidth, halfHeight, placed);
+      }
       const displayX = MathUtils.clamp(motion.x, minX, maxX);
       const displayY = MathUtils.clamp(motion.y, minY, maxY);
       if (motion.x !== displayX) motion.vx = 0;
@@ -363,8 +347,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       motion.anchorX = x;
       motion.anchorY = y;
       motion.displayedSize = displayedSize;
-      motion.side = label.side;
-      motion.shift = label.shift;
+      motion.slot = slot;
       labelMotion[index] = motion;
 
       const bounds = {
@@ -379,7 +362,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       const markerRadius = hitSize / 2 - locatorInset;
       const direction = Math.max(Math.abs(leaderX), Math.abs(leaderY));
       const leaderInset = direction ? markerRadius * leaderDistance / direction : 0;
-      settling ||= displayX !== aimX || displayY !== aimY || displayedSize !== visibleSize;
+      settling ||= displayX !== aimX || displayY !== aimY;
 
       target.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
       target.style.setProperty("--target-size", `${hitSize.toFixed(1)}px`);
@@ -408,6 +391,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
         hole.gas.step(simulation.tick, merger.started ? merger.gasMotion : undefined);
         const messengerRelaunched = comet.step(simulation.tick);
         simulation.step(flight.movement);
+        if (flight.respawn(simulation.time)) timeDilation.resetOrbiter(contacts.length);
         timeDilation.step(messengerRelaunched);
       }
       remaining -= steps * simulationStep;
@@ -429,14 +413,14 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
     for (const [index, body] of bodies.entries()) {
       const pose = timeDilation.orbiter(index);
-      body.satellite.position.copy(pose.position).multiply(displayScale);
+      projectOrbit(body.satellite.position.copy(pose.position), displayScale);
       body.satellite.rotation.y = pose.time * (0.14 + index * 0.029);
       body.satellite.rotation.z = Math.sin(pose.time * 0.34 + index) * 0.10;
       const locked = highlighted === body.entry.id;
       body.scan(pose.time, locked);
-      body.orbit.material.opacity = locked ? 0.55 : 0.15;
+      body.orbit.material.opacity = locked ? 0.68 : 0.24;
       for (const [trailIndex, position] of body.history.entries()) {
-        point.copy(position).multiply(displayScale);
+        projectOrbit(point.copy(position), displayScale);
         body.tracePositions.setXYZ(trailIndex, point.x, point.y, point.z);
       }
       body.tracePositions.needsUpdate = true;
@@ -449,8 +433,9 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     waves.draw(age ?? 0, merger.phase, displayScale, mergerOptics?.primaryScale ?? 1);
     comet.draw(displayScale, height * renderer.getPixelRatio(), timeDilation.messenger());
     const astronautPose = timeDilation.orbiter(contacts.length, flight.dragging);
-    astronaut.group.position.copy(astronautPose.position).multiply(displayScale);
-    astronaut.draw(astronautPose.time);
+    const observed = flight.observe(astronautPose.position, time);
+    projectOrbit(astronaut.group.position.copy(observed.position), displayScale);
+    astronaut.draw(astronautPose.time, observed.fade);
     flight.draw();
     system.updateMatrixWorld(true);
     orbiters?.readCoverage();
@@ -460,10 +445,10 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       benchmarkDrag ?? (pointers.size > 0 && !controls.holding), compact, paused || benchmarking ? 1 : beautyScale, mergerOptics,
     );
     renderer.render(scene, camera);
-    const labelsSettling = positionTargets(elapsed);
     controls.draw(age);
-    details.draw(hole.view, astronaut.group, camera, width, height,
-      orbiters?.enabled ? orbiters.images[projectedContacts.length] : undefined);
+    details.draw(hole.view, astronaut.group, camera, width, height, area,
+      flight.captured ? null : orbiters?.enabled ? orbiters.images[projectedContacts.length] : undefined);
+    const labelsSettling = positionTargets(elapsed);
     if (!paused || controls.holding || labelsSettling) schedule();
   }
 
@@ -489,7 +474,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   }
 
   function updateZoom(next: number) {
-    const clamped = MathUtils.clamp(next, .62, 2);
+    const clamped = MathUtils.clamp(next, .38, 2);
     if (clamped === zoom) return;
     camera.zoom = zoom = clamped;
     camera.updateProjectionMatrix();
@@ -531,13 +516,18 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     schedule();
   }
 
+  function setGalaxyIntensity(intensity: number) {
+    hole.setGalaxyIntensity(intensity);
+    schedule();
+  }
+
   function setTimeDilation(next: "off" | "on") {
     if (available && !benchmarking) timeDilation.enabled = next === "on";
     return host.dataset.timeDilation = timeDilation.enabled ? "on" : "off";
   }
 
   function reset() {
-    system.quaternion.identity();
+    system.quaternion.copy(homeOrientation);
     controls.cancel();
     details.dismiss();
     flight.reset();
@@ -687,7 +677,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
 
   function finishPointer(event: PointerEvent) {
     controls.release(event);
-    if (flight.release(event)) {
+    if (flight.release(event, simulation.time)) {
       details.dismiss();
     } else {
       details.release(event);
@@ -742,6 +732,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   observer.observe(host);
   const hudObserver = new ResizeObserver(measureHud);
   hudObserver.observe(options.flightHud);
+  hudObserver.observe(controls.button);
+  hudObserver.observe(controls.status);
   for (const label of labels) if (label) labelObserver.observe(label);
   resize();
 
@@ -758,6 +750,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();
     scene.traverse((object) => {
+      if (object instanceof InstancedMesh) object.dispose();
       if (object instanceof Mesh || object instanceof Points || object instanceof Line) {
         geometries.add(object.geometry);
         for (const material of [object.material].flat()) materials.add(material);
@@ -770,5 +763,5 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.domElement.remove();
   }
 
-  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, setJetIntensity, setTimeDilation, reset, highlight, dispose, benchmark };
+  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, setJetIntensity, setGalaxyIntensity, setTimeDilation, reset, highlight, dispose, benchmark };
 }

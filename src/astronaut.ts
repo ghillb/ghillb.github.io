@@ -11,14 +11,18 @@ export function createAstronaut() {
   const group = new Group();
   const model = new Group();
   group.add(model);
-  group.scale.setScalar(.176);
+  group.scale.setScalar(.216);
 
-  const suit = new MeshStandardMaterial({ color: 0xe8ba8c, roughness: .48 });
-  const trim = new MeshStandardMaterial({ color: 0xb85932, roughness: .54 });
-  const joints = new MeshStandardMaterial({ color: 0x3b2923, roughness: .76 });
-  const visor = new MeshStandardMaterial({ color: 0x4d2b20, emissive: 0x291407, roughness: .23, metalness: .27 });
-  const reflection = new MeshBasicMaterial({ color: 0xffd9a2 });
-  const indicator = new MeshBasicMaterial({ color: 0xff9552 });
+  const suit = new MeshStandardMaterial({ color: 0xf3f6ff, roughness: .48 });
+  const trim = new MeshStandardMaterial({ color: 0xf36c24, roughness: .54 });
+  const joints = new MeshStandardMaterial({ color: 0x1a2231, roughness: .76 });
+  const visor = new MeshStandardMaterial({ color: 0x4a2316, emissive: 0x150b0a, roughness: .23, metalness: .27 });
+  const reflection = new MeshBasicMaterial({ color: 0xfff5dc });
+  const indicator = new MeshBasicMaterial({ color: 0x65eaff });
+  const surfaces = [suit, trim, joints, visor, reflection, indicator].map(material => ({
+    material, color: material.color.clone(),
+  }));
+  let previousFade = 0;
   const sphere = new SphereGeometry(1, 18, 12);
   const joint = new CapsuleGeometry(.14, .33, 5, 12);
   const roundedBox = new RoundedBoxGeometry(1, 1, 1, 2, .19);
@@ -45,6 +49,9 @@ export function createAstronaut() {
   part(model, sphere, visor, 0, .936, .269, .278, .203, .146);
   const glint = part(model, sphere, reflection, -.081, 1.025, .392, .094, .025, .013);
   glint.rotation.z = .19;
+  const horizon = part(model, sphere, indicator, .052, .879, .407, .156, .011, .009);
+  horizon.rotation.z = -.16;
+  part(model, sphere, reflection, .074, 1.006, .401, .025, .022, .015);
 
   for (const side of [-1, 1]) {
     part(model, sphere, joints, side * .347, .93, 0, .067, .105, .123);
@@ -84,13 +91,25 @@ export function createAstronaut() {
     part(shin, roundedBox, trim, 0, -.382, .053, .245, .067, .38);
   }
 
-  const light = new DirectionalLight(0xffc29b, 2.6);
+  const light = new DirectionalLight(0xffd8b8, 3.2);
   light.position.set(-3, 5, 6);
-  const fill = new HemisphereLight(0xffead0, 0xa55b40, 1.5);
+  const fill = new HemisphereLight(0xb8deff, 0x7d89bc, 1.95);
 
   return {
     group, light, fill,
-    draw(time: number) {
+    draw(time: number, fade: number) {
+      group.visible = fade < 1;
+      if (previousFade !== fade) {
+        for (const { material, color } of surfaces) {
+          material.color.setRGB(color.r, color.g * (1 - fade) ** 3, color.b * (1 - fade) ** 6);
+          material.opacity = 1 - fade ** 2;
+          if (material.transparent !== (fade > 0)) {
+            material.transparent = fade > 0;
+            material.needsUpdate = true;
+          }
+        }
+        previousFade = fade;
+      }
       model.rotation.set(-.15 + .13 * Math.sin(time * .31), .22 + .61 * Math.sin(time * .23),
         -.24 + .20 * Math.sin(time * .41));
     },

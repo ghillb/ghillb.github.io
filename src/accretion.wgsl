@@ -1,7 +1,7 @@
 struct Frame {
   viewToSystem: mat3x3f,
   observer: vec4f, // xyz: position, w: lens half-span in horizon radii
-  frustum: vec4f,
+  frustum: vec4f, // xy: camera, z: lens half-angle tangent, w: galaxy intensity
   primaryFrame: vec4f,
   secondaryFrame: vec4f,
   primaryLens: vec4f,
@@ -22,6 +22,9 @@ struct Frame {
 @group(0) @binding(4) var deflectionMap: texture_2d<f32>;
 @group(0) @binding(5) var gasSampler: sampler;
 @group(0) @binding(6) var smoothSampler: sampler;
+
+@group(0) @binding(7) var turbulence: texture_2d<f32>;
+@group(0) @binding(8) var repeatSampler: sampler;
 
 const pi = 3.14159265359;
 const outerDisk = 8.8;
@@ -59,7 +62,7 @@ fn valueNoise(p: vec2f, period: f32) -> f32 {
   );
 }
 
-const starGrid = vec2f(768.0, 384.0);
+const starGrid = vec2f(1024.0, 512.0);
 
 fn skyCoordinates(direction: vec3f) -> vec2f {
   var longitude = 0.0;
@@ -67,19 +70,20 @@ fn skyCoordinates(direction: vec3f) -> vec2f {
   return vec2f(longitude / (2.0 * pi) + .5, direction.y * .5 + .5);
 }
 
-fn starAt(cell: vec2f, position: vec2f, dx: vec2f, dy: vec2f, inverseDeterminant: f32) -> vec3f {
+fn starAt(cell: vec2f, position: vec2f, dx: vec2f, dy: vec2f, inverse: f32, variance: f32) -> vec3f {
   if (cell.y < 0.0 || cell.y >= starGrid.y) { return vec3f(0.0); }
   let key = vec2f(wrap(cell.x, starGrid.x), cell.y);
   let seed = hash(key);
-  if (seed < .951) { return vec3f(0.0); }
+  if (seed < .888) { return vec3f(0.0); }
   let center = cell + vec2f(.20) + .60 * vec2f(hash(key + vec2f(17.3)), hash(key - vec2f(29.2)));
   let offset = center - position;
-  let pixels = vec2f(offset.x * dy.y - offset.y * dy.x, dx.x * offset.y - dx.y * offset.x) * inverseDeterminant;
-  let rank = (seed - .951) / .049;
-  let width = .44 + .14 * rank;
-  let response = exp(-.5 * dot(pixels, pixels) / (width * width));
-  let tint = mix(vec3f(.64, .79, 1.0), vec3f(1.0, .86, .70), hash(key + vec2f(43.7)));
-  return tint * response * (.010 + .51 * pow(rank, 4.0));
+  let pixels = vec2f(offset.x * dy.y - offset.y * dy.x, dx.x * offset.y - dx.y * offset.x);
+  let rank = (seed - .888) / .112;
+  let width = .44 + .165 * rank;
+  let distance2 = (dot(pixels, pixels) + variance * dot(offset, offset)) * inverse;
+  let response = exp(-.5 * distance2 / (width * width));
+  let tint = mix(vec3f(.42, .68, 1.0), vec3f(1.0, .79, .55), hash(key + vec2f(43.7)));
+  return tint * response * (.014 + .83 * pow(rank, 6.0) + 2.0 * pow(rank, 28.0));
 }
 
 fn pointStars(position: vec2f, rawDx: vec2f, rawDy: vec2f, unlensedArea: f32) -> vec3f {
@@ -87,22 +91,26 @@ fn pointStars(position: vec2f, rawDx: vec2f, rawDy: vec2f, unlensedArea: f32) ->
   let dx = vec2f(rawDx.x - starGrid.x * round(rawDx.x / starGrid.x), rawDx.y);
   let dy = vec2f(rawDy.x - starGrid.x * round(rawDy.x / starGrid.x), rawDy.y);
   let determinant = dx.x * dy.y - dx.y * dy.x;
-  let extent = 1.55 * (abs(dx) + abs(dy));
+  let variance = .16 * unlensedArea;
+  let extent = 1.65 * sqrt(dx * dx + dy * dy + vec2f(variance));
   let span = max(extent.x, extent.y);
-  if (abs(determinant) < .000001 || span >= 1.60) { return vec3f(0.0); }
+  if (span >= 1.60) { return vec3f(0.0); }
   let low = floor(position - extent + vec2f(.20));
   let high = floor(position + extent - vec2f(.20));
   if (any(low > high)) { return vec3f(0.0); }
 
-  // Map subpixel source offsets through the inverse local sky Jacobian.
-  let inverse = 1.0 / determinant;
+  // Convolve a finite stellar image with the pixel footprint. The extra
+  // variance keeps J*transpose(J) invertible even on a critical curve.
+  let det = determinant * determinant + variance * (dot(dx, dx) + dot(dy, dy) + variance);
+  let inverse = 1.0 / max(det, 1e-14);
   var stars = vec3f(0.0);
   for (var row = low.y; row <= high.y; row += 1.0) {
     for (var col = low.x; col <= high.x; col += 1.0) {
-      stars += starAt(vec2f(col, row), position, dx, dy, inverse);
+      stars += starAt(vec2f(col, row), position, dx, dy, inverse, variance);
     }
   }
-  let magnification = clamp(sqrt(unlensedArea / abs(determinant)), .68, 2.25);
+  let energy = unlensedArea * sqrt(inverse);
+  let magnification = clamp(energy, .01, 2.0);
   return stars * magnification * (1.0 - smoothstep(1.05, 1.60, span));
 }
 
@@ -116,37 +124,85 @@ fn classicStarLayer(sky: vec2f, columns: f32, threshold: f32) -> f32 {
   return exp(-dot(d, d) * (52.0 + seed * 150.0)) * pow((seed - threshold) / (1.0 - threshold), 2.4);
 }
 
+// Lookup along the deflected ray. The sky's Jacobian determines how much
+// structure survives when the lens folds many source texels into a pixel.
+fn cloudSample(uv: vec2f, footprint: f32) -> vec4f {
+  return textureSampleLevel(turbulence, repeatSampler, uv, max(0.0, log2(max(footprint, .001))));
+}
+
 fn distantSky(direction: vec3f, sky: vec2f, dx: vec2f, dy: vec2f, unlensedArea: f32) -> vec3f {
-  let dust = valueNoise(sky * vec2f(80.0, 40.0) + vec2f(7.0), 80.0);
-  let clouds = valueNoise(sky * vec2f(29.0, 15.0) - vec2f(12.0), 29.0);
-  let latitude = dot(direction, vec3f(-.23, .958, .169)) * 13.0;
-  let band = exp(-latitude * latitude) * (.24 + .76 * clouds);
+  let footprint = max(length(dx), length(dy)) * (256.0 / starGrid.y);
+  let uv = sky * vec2f(12.0, 4.0);
+  let drift = cloudSample(uv + vec2f(.13, .32), footprint * 6.0);
+  let swirl = cloudSample(uv.yx * 2.0 + vec2f(.17, .18), footprint * 12.0);
+  let flow = vec2f(drift.r, swirl.r) - vec2f(.5);
+  let dust = cloudSample(uv * 3.0 + .22 * flow, footprint * 19.0);
+  let sparks = cloudSample(uv * 7.0 + .24 * flow, footprint * 38.0);
+  let mist = cloudSample(uv * 15.0 + .3 * dust.rg, footprint * 82.0);
+  let latitude = dot(direction, vec3f(-.52, .81, -.12));
+  let lane = latitude + dot(flow, vec2f(.063, .023)) + .019 * (dust.r - .5);
+  let veil = exp(-62.0 * lane * lane);
+  let band = exp(-620.0 * lane * lane);
+  let cloud = clamp(.33 * dust.r + .29 * drift.r + .16 * dust.g + .13 * sparks.r + .09 * mist.g, .0, 1.0);
+  let knots = cloud * cloud * cloud * (1.0 + 1.45 * sparks.g);
+  let opacity = smoothstep(.40, .72, swirl.r * .66 + dust.r * .22 + dust.g * .12);
+  let transmission = 1.0 - .95 * opacity * exp(-420.0 * lane * lane);
+  let horizon = mix(vec3f(.018, .073, .16), vec3f(.168, .053, .019), smoothstep(.52, .79, drift.r));
+  let background = vec3f(.0006, .001, .0024) + vec3f(.0011, .002, .0054) * drift.r;
+  let clouds = horizon * (veil * .38 + band * .85) * knots;
+  let dustLight = vec3f(.62, .78, 1.0) * (.08 * dust.a + .17 * sparks.a + .165 * mist.a) * (.35 + veil + 1.9 * band);
   var stars: vec3f;
   if (frame.optics.z > .5) {
-    let fine = classicStarLayer(sky, 536.0, .908 - band * .065);
-    let large = classicStarLayer(sky + vec2f(.113), 274.0, .979);
-    stars = fine * vec3f(.093, .082, .078) * (1.0 + band * .62) + large * vec3f(.26, .21, .17);
+    let fine = classicStarLayer(sky, 702.0, .86 - band * .10);
+    let large = classicStarLayer(sky + vec2f(.113), 316.0, .962);
+    stars = fine * vec3f(.13, .14, .18) * (1.0 + band * .62) + large * vec3f(.45, .34, .22);
   } else {
     stars = pointStars(sky * starGrid, dx, dy, unlensedArea) * (1.0 + band * .42);
   }
-  return vec3f(.0014, .0011, .00094) * (.72 + .54 * clouds)
-    + band * (.21 + .79 * dust * dust) * vec3f(.0032, .0025, .0020)
-    + stars;
+  return stars + frame.frustum.w * (background + (clouds + dustLight) * transmission);
 }
 
-fn emitGas(disk: i32, angle: f32, radius: f32, outer: f32, angularMomentum: f32) -> vec4f {
+// Short overlapping advection intervals let structure shear with the disk
+// without winding down to subpixel threads after a long session.
+fn advect(polar: vec2f, phase: f32, turns: f32, footprint: f32) -> f32 {
+  let age = fract(phase) - .5;
+  let uv = vec2f(polar.x - age * turns, polar.y * 1.13 + .045 * age);
+  let field = cloudSample(uv + vec2f(.37, .1), footprint);
+  let fine = cloudSample(vec2f(uv.x, uv.y * 1.45 + .075 * field.r), footprint * 1.45);
+  return .52 * field.r + .23 * field.g + .25 * fine.g;
+}
+
+fn filaments(polar: vec2f, radius: f32, footprint: f32) -> f32 {
+  let clock = frame.optics.w * .48;
+  let turns = 2.45 / ((radius - 1.0) * sqrt(radius));
+  let a = advect(polar, clock, turns, footprint);
+  let b = advect(polar + vec2f(.72, .46), clock + .5, turns, footprint);
+  let weight = smoothstep(.0, .5, abs(fract(clock) - .5));
+  let wisps = mix(a, b, weight);
+  return exp2((wisps - .5) * 6.6);
+}
+
+fn emitGas(disk: i32, angle: f32, radius: f32, outer: f32, angularMomentum: f32, footprint: f32) -> vec4f {
   let radial = (radius - innerDisk) / (outer - innerDisk);
   let samplePosition = vec2f(angle / (2.0 * pi), radial);
-  let matter = textureSampleLevel(gasMap, gasSampler, samplePosition, disk, 0.0).rgb;
+  var matter = textureSampleLevel(gasMap, gasSampler, samplePosition, disk, 0.0).rgb;
   let omega = inverseSqrt(2.0 * radius * radius * radius);
   let shift = sqrt(max(.1, 1.0 - 1.5 / radius)) / max(.44, 1.0 + omega * angularMomentum);
   let beam = pow(clamp(shift, .39, 1.55), 3.0);
   if (frame.optics.y < .5) {
+    // Smooth tracer shot noise along the spiral without blurring the silhouette.
+    let a = vec2f(.009, -.009);
+    let b = vec2f(.003, .013);
+    matter = .24 * matter + .19 * (
+      textureSampleLevel(gasMap, gasSampler, samplePosition + a, disk, 0.0).rgb
+      + textureSampleLevel(gasMap, gasSampler, samplePosition - a, disk, 0.0).rgb
+      + textureSampleLevel(gasMap, gasSampler, samplePosition + b, disk, 0.0).rgb
+      + textureSampleLevel(gasMap, gasSampler, samplePosition - b, disk, 0.0).rgb);
     let density = matter.r * smoothstep(0.0, .035, radial) * (1.0 - smoothstep(.91, 1.0, radial));
     let heat = clamp((matter.g - .082) * 3.9 * shift, 0.0, 1.0);
     let ember = mix(vec3f(.74, .067, .006), vec3f(1.0, .37, .064), smoothstep(.13, .61, heat));
     let spectrum = mix(ember, vec3f(1.0, .84, .56), smoothstep(.57, 1.0, heat));
-    return vec4f(spectrum * density * beam * (2.05 + heat * 4.8), min(1.0, density * 3.0));
+    return vec4f(spectrum * density * beam * (2.05 + heat * 4.8) * filaments(samplePosition, radius, footprint), min(1.0, density * 3.0));
   }
   let density = matter.r * smoothstep(0.0, .055, radial) * (1.0 - smoothstep(.83, 1.0, radial));
   // Zero-torque thin-disk profile, normalized to its peak at (49/36) r_in.
@@ -158,10 +214,10 @@ fn emitGas(disk: i32, angle: f32, radius: f32, outer: f32, angularMomentum: f32)
   let trough = max(0.0, -wave);
   let stirring = smoothstep(.03, .27, matter.g) * outerResponse;
   let heat = clamp(sqrt(sqrt(max(0.0, viscousFlux))) * shift * .64 + crest * .27 + stirring * .12, 0.0, 1.0);
-  let ember = mix(vec3f(.74, .055, .005), vec3f(1.0, .26, .040), smoothstep(.13, .70, heat));
-  let spectrum = mix(ember, vec3f(1.0, .70, .38), smoothstep(.68, .99, heat));
-  let power = (.58 + 2.10 * viscousFlux) * (1.0 - .48 * trough) + crest * (2.9 + 1.5 * stirring);
-  return vec4f(spectrum * density * beam * power, min(1.0, density * 3.0));
+  let ember = mix(vec3f(1.0, .041, .003), vec3f(1.0, .208, .028), smoothstep(.13, .70, heat));
+  let spectrum = mix(ember, vec3f(1.0, .78, .49), smoothstep(.68, .99, heat));
+  let power = (.67 + 2.42 * viscousFlux) * (1.0 - .48 * trough) + crest * (2.9 + 1.5 * stirring);
+  return vec4f(spectrum * density * beam * power * filaments(samplePosition, radius, footprint), min(1.0, density * 3.0));
 }
 
 fn acceleration(inverseRadius: f32) -> f32 {
@@ -232,14 +288,14 @@ struct LensMaps {
 }
 
 @fragment fn lens(input: Screen) -> LensMaps {
-  let ray = normalize(frame.viewToSystem * vec3f(input.xy * frame.frustum.zw, -1.0));
+  let ray = normalize(frame.viewToSystem * vec3f(input.xy * frame.frustum.z, -1.0));
   return LensMaps(trace(ray, frame.primaryX, frame.primaryY.xyz), trace(ray, frame.secondaryX, frame.secondaryY.xyz));
 }
 
-fn radianceAt(hit: vec3f, disk: i32, outer: f32, momentum: f32) -> vec4f {
+fn radianceAt(hit: vec3f, disk: i32, outer: f32, momentum: f32, footprint: f32) -> vec4f {
   if (hit.z == 2.0) {
     let radius = mix(innerDisk, outerDisk, hit.x);
-    return emitGas(disk, (hit.y - .5) * (2.0 * pi), radius, outer, momentum);
+    return emitGas(disk, (hit.y - .5) * (2.0 * pi), radius, outer, momentum, footprint);
   }
   return vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, hit.z == 0.0));
 }
@@ -252,7 +308,7 @@ fn readLens(map: texture_2d<f32>, index: vec2i, limit: vec2i) -> vec3f {
   return unpackLens(textureLoad(map, clamp(index, vec2i(0), limit), 0));
 }
 
-fn filteredRadiance(map: texture_2d<f32>, disk: i32, uv: vec2f, outer: f32, momentum: f32) -> vec4f {
+fn filteredRadiance(map: texture_2d<f32>, disk: i32, uv: vec2f, outer: f32, momentum: f32, pixel: f32) -> vec4f {
   let size = vec2i(textureDimensions(map));
   let grid = uv * vec2f(size) - vec2f(.5);
   let f = fract(grid);
@@ -263,24 +319,42 @@ fn filteredRadiance(map: texture_2d<f32>, disk: i32, uv: vec2f, outer: f32, mome
   var c = readLens(map, base + vec2i(0, 1), limit);
   var d = readLens(map, base + vec2i(1, 1), limit);
   let same = a.z == b.z && a.z == c.z && a.z == d.z;
-  if (same && a.z < 2.0) { return radianceAt(a, disk, outer, momentum); }
+  if (same && a.z < 2.0) { return radianceAt(a, disk, outer, momentum, 16.0); }
   if (same && a.z == 2.0) {
     b.y = unwrapAngle(a.y, b.y);
     c.y = unwrapAngle(a.y, c.y);
     d.y = unwrapAngle(a.y, d.y);
     let delta = max(abs(a.xy - b.xy), max(abs(a.xy - c.xy), abs(a.xy - d.xy)));
     if (delta.x < .095 && delta.y < .105) {
-      return radianceAt(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), disk, outer, momentum);
+      // The derivative of the bilinear hit radius gives a local disk
+      // footprint without screen derivatives inside a divergent branch.
+      let gradient = vec2f(mix(b.x - a.x, d.x - c.x, f.y), mix(c.x - a.x, d.x - b.x, f.x));
+      let span = length(gradient) * f32(size.x) * pixel * (outerDisk - innerDisk) / (outer - innerDisk);
+      let footprint = clamp(span * 105.0, .8, 24.0);
+      return radianceAt(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), disk, outer, momentum, footprint);
     }
   }
-  return mix(mix(radianceAt(a, disk, outer, momentum), radianceAt(b, disk, outer, momentum), f.x),
-    mix(radianceAt(c, disk, outer, momentum), radianceAt(d, disk, outer, momentum), f.x), f.y);
+  return mix(mix(radianceAt(a, disk, outer, momentum, 16.0), radianceAt(b, disk, outer, momentum, 16.0), f.x),
+    mix(radianceAt(c, disk, outer, momentum, 16.0), radianceAt(d, disk, outer, momentum, 16.0), f.x), f.y);
 }
 
 // Convolve narrow strands with a pixel footprint, preserving their energy.
 fn strand(r: f32, radius: f32, pixel: f32) -> f32 {
   let variance = radius * radius + pixel * pixel / 6.0;
   return radius * inverseSqrt(variance) * exp(-r * r / variance);
+}
+
+// Approximate unresolved higher-order disk images around the critical
+// impact curve. Integrate their narrow profile over a screen pixel.
+fn photonLight(angular: vec3f, normal: vec3f, pixelSize: f32) -> vec3f {
+  let offset = length(angular) - criticalImpact;
+  if (abs(offset) > .52) { return vec3f(0.0); }
+  let approach = clamp(.5 - .19 * dot(angular, normal), 0.0, 1.0);
+  let color = mix(vec3f(1.0, .28, .064), vec3f(1.0, .78, .43), approach);
+  let ring = strand(offset - .012, .023, pixelSize);
+  let halo = strand(offset - .048, .105, pixelSize);
+  let shine = (ring * 2.1 + halo * .105) * (.36 + 1.35 * approach * approach);
+  return color * shine;
 }
 
 // Project the disk normal into the lens plane, in horizon radii.
@@ -296,7 +370,9 @@ fn jetEmission(local: vec2f, normal: vec3f, time: f32, seed: f32, opacity: f32, 
   let z = abs(along) / span;
   let side = dot(point, vec2f(-direction.y, direction.x));
   let envelope = .12 + .056 * z;
-  if (z > 39.0 || abs(along) < 2.35 || abs(side) > 3.8 * envelope) { return vec3f(0.0); }
+  // Move the fade along the flow without stretching knots or changing their speed.
+  let reach = .25 + .75 * intensity;
+  if (z > 32.0 * reach || abs(along) < 2.35 || abs(side) > 3.8 * envelope) { return vec3f(0.0); }
 
   // The fast spine and slower outer plasma arrive at different apparent speeds.
   let mu = sign(along) * axis.z;
@@ -331,9 +407,10 @@ fn jetEmission(local: vec2f, normal: vec3f, time: f32, seed: f32, opacity: f32, 
     + vec3f(.15, .22, .62) * halo * .098;
   // Compress the Doppler contrast so the counterjet remains visible.
   let beam = min(3.2, 1.0 / (delay * delay));
-  let fade = smoothstep(2.35, 3.65, abs(along)) * (1.0 - smoothstep(13.0, 39.0, z));
+  let fade = smoothstep(2.35, 3.65, abs(along)) * (1.0 - smoothstep(11.0 * reach, 32.0 * reach, z));
   let visibility = 1.0 - opacity * (1.0 - smoothstep(-.16, .16, mu));
-  return light * (intensity * beam * fade * visibility * 5.0 / (z + 1.0));
+  let brightness = intensity * intensity * intensity;
+  return light * (brightness * beam * fade * visibility * 5.0 / (z + 1.0));
 }
 
 fn observeHole(map: texture_2d<f32>, disk: i32, screen: vec2f, image: vec4f, x: vec4f, y: vec3f) -> vec4f {
@@ -343,13 +420,14 @@ fn observeHole(map: texture_2d<f32>, disk: i32, screen: vec2f, image: vec4f, x: 
   if (max(abs(local.x), abs(local.y)) > 1.0) {
     return vec4f(jetEmission(local, normal, frame.optics.w, x.w, 0.0, pixelSize), 0.0);
   }
-  let ray = normalize(frame.viewToSystem * vec3f(local * frame.frustum.zw, -1.0));
+  let ray = normalize(frame.viewToSystem * vec3f(local * frame.frustum.z, -1.0));
   let inverseRadius = 1.0 / length(frame.observer.xyz);
   let radial = frame.observer.xyz * inverseRadius;
   let angular = cross(radial, ray) / (inverseRadius * sqrt(1.0 - inverseRadius));
   let uv = vec2f(local.x, -local.y) * .5 + vec2f(.5);
-  let light = filteredRadiance(map, disk, uv, x.w, dot(angular, normal));
-  return light + vec4f(jetEmission(local, normal, frame.optics.w, x.w, light.a, pixelSize), 0.0);
+  let light = filteredRadiance(map, disk, uv, x.w, dot(angular, normal), 1.0 / (image.w * frame.primaryY.w));
+  let jets = jetEmission(local, normal, frame.optics.w, x.w, light.a, pixelSize);
+  return light + vec4f(photonLight(angular, normal, pixelSize) * (1.0 - smoothstep(.025, .32, light.r)) + jets, 0.0);
 }
 
 fn deflectionAt(impact: f32) -> f32 {

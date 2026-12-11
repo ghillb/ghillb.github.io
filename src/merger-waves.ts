@@ -1,5 +1,6 @@
 import {
-  AdditiveBlending, DataTexture, DoubleSide, LinearFilter, Matrix4, Mesh, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3,
+  AdditiveBlending, DataTexture, DataUtils, DoubleSide, HalfFloatType, LinearFilter, Matrix4, Mesh, PlaneGeometry,
+  RGBAFormat, ShaderMaterial, Vector3,
 } from "three";
 import { mergerDuration, waveAt, waveRadius, waveSpeed } from "./merger";
 
@@ -13,9 +14,10 @@ const vertexShader = `
     float radius = length(vPlane);
     vec2 axes = vPlane / max(radius, .0001);
     vec2 quadrupole = vec2(axes.x * axes.x - axes.y * axes.y, 2. * axes.x * axes.y);
-    vec2 strain = texture2D(uStrain, vec2(radius / uRadius, .5)).rg * 2. - 1.;
+    vec3 wave = texture2D(uStrain, vec2(radius / uRadius, .5)).rgb;
+    vec2 strain = wave.rg * wave.b;
     float displacement = dot(strain, quadrupole) * smoothstep(1., 3., radius) / (1. + .35 * radius);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(vPlane, .92 * displacement, 1.);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(vPlane, .48 * displacement, 1.);
   }
 `;
 
@@ -30,37 +32,38 @@ const fragmentShader = `
     vec2 axes = vPlane / max(radius, .0001);
     vec2 quadrupole = vec2(axes.x * axes.x - axes.y * axes.y, 2. * axes.x * axes.y);
     vec3 wave = texture2D(uStrain, vec2(radius / uRadius, .5)).rgb;
-    float strain = dot(wave.rg * 2. - 1., quadrupole);
-    float compression = strain / max(wave.b, .016);
-    float slope = max(.008, fwidth(compression));
-    float ridge = smoothstep(.77 - slope, 1., abs(compression));
-    float crest = smoothstep(.95 - .45 * slope, .997, abs(compression));
-    float light = wave.b * (ridge * .22 + crest * .21 + .05 * abs(compression))
-      / (1. + .17 * radius);
-    vec2 gridDistance = abs(fract((vPlane + .48 * strain * axes) * .70 + .5) - .5);
-    vec2 width = max(vec2(.001), .7 * fwidth(vPlane * .70));
-    vec2 grid = 1. - smoothstep(vec2(0.), width, gridDistance);
-    float guide = max(grid.x, grid.y) * wave.b * .10 / (1. + .16 * radius);
-    float mask = smoothstep(uCore, uCore + 1.7, radius)
-      * (1. - smoothstep(uRadius - 3., uRadius, radius));
-    vec3 color = mix(vec3(.48, .21, .083), vec3(1., .71, .39), smoothstep(.05, .6, wave.b));
-    color = mix(color, vec3(.78, .58, .40), smoothstep(0., .9, compression) * .62);
-    gl_FragColor = vec4(color, (light + guide) * mask);
+    // The local phase gradient converts phase into distance in screen
+    // pixels. Broad shoulders trail each crest as the chirp tightens.
+    float phase = dot(wave.rg, vec2(-quadrupole.y, quadrupole.x));
+    float strain = dot(wave.rg, quadrupole);
+    float pixel = max(.001, length(vec2(dFdx(phase), dFdy(phase))));
+    float width = sqrt(.00012 + pixel * pixel * .74);
+    float edge = phase / width;
+    float crest = exp(-.72 * edge * edge);
+    float tail = phase * sign(strain);
+    float veil = exp(-tail * tail / mix(.012, .15, smoothstep(-.08, .08, tail)));
+    float haze = exp(-5. * phase * phase);
+    float amplitude = wave.b;
+    float envelope = amplitude * (1. - smoothstep(.48, 1.1, pixel)) / (1. + .105 * radius);
+    float mask = smoothstep(uCore, uCore + 2.2, radius)
+      * (1. - smoothstep(uRadius - 4., uRadius, radius));
+    float light = envelope * (.56 * crest + .41 * veil + .12 * haze);
+    gl_FragColor = vec4(vec3(1., .76, .52), light * mask);
     #include <colorspace_fragment>
   }
 `;
 
 export function createMergerWaves() {
-  const samples = 512;
-  const data = new Uint8Array(samples * 4);
-  const strain = new DataTexture(data, samples, 1, RGBAFormat);
+  const samples = 1024;
+  const data = new Uint16Array(samples * 4);
+  const strain = new DataTexture(data, samples, 1, RGBAFormat, HalfFloatType);
   strain.minFilter = strain.magFilter = LinearFilter;
   const material = new ShaderMaterial({
     uniforms: { uStrain: { value: strain }, uRadius: { value: waveRadius }, uCore: { value: 2.5 } },
     vertexShader, fragmentShader,
     transparent: true, side: DoubleSide, depthWrite: false, blending: AdditiveBlending,
   });
-  const mesh = new Mesh(new PlaneGeometry(2 * waveRadius, 2 * waveRadius, 96, 96), material);
+  const mesh = new Mesh(new PlaneGeometry(2 * waveRadius, 2 * waveRadius, 144, 144), material);
   mesh.rotation.x = Math.acos(.62);
   mesh.visible = false;
   mesh.matrixAutoUpdate = false;
@@ -85,9 +88,11 @@ export function createMergerWaves() {
         const radius = (index + .5) / samples * waveRadius;
         const wave = waveAt(age - radius / waveSpeed);
         const angle = wave.phase + 2 * phase;
-        data[index * 4] = Math.round(127.5 * (1 + wave.amplitude * Math.cos(angle)));
-        data[index * 4 + 1] = Math.round(127.5 * (1 + wave.amplitude * Math.sin(angle)));
-        data[index * 4 + 2] = Math.round(255 * wave.amplitude);
+        // Store a unit phasor independently of brightness. Quantizing the
+        // attenuated strain made the faint inspiral jump between angles.
+        data[index * 4] = DataUtils.toHalfFloat(Math.cos(angle));
+        data[index * 4 + 1] = DataUtils.toHalfFloat(Math.sin(angle));
+        data[index * 4 + 2] = DataUtils.toHalfFloat(wave.amplitude);
       }
       strain.needsUpdate = true;
     },

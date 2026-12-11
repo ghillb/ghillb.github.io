@@ -20,6 +20,7 @@ export interface ParticleState {
 
 export interface ExternalAcceleration {
   body: ParticleState;
+  readonly suspended: boolean;
   addTo(state: ParticleState, acceleration: Vector3): void;
   resolveDrift(state: ParticleState, start: Vector3, time: number): void;
 }
@@ -92,6 +93,7 @@ export function createGravityStep(motion = binaryAt) {
       nextJoined = motion(time + step, nextMajor, nextMinor);
     },
     advance(state: ParticleState, external?: ExternalAcceleration) {
+      if (external?.suspended) return;
       const { position, velocity } = state;
       accelerationAt(position, major, minor, force, direction, joined);
       external?.addTo(state, force);
@@ -99,6 +101,7 @@ export function createGravityStep(motion = binaryAt) {
       if (external) driftStart.copy(position);
       position.addScaledVector(velocity, step);
       external?.resolveDrift(state, driftStart, time);
+      if (external?.suspended) return;
       accelerationAt(position, nextMajor, nextMinor, force, direction, nextJoined);
       external?.addTo(state, force);
       velocity.addScaledVector(force, step * .5);

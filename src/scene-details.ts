@@ -1,5 +1,6 @@
 import { MathUtils, Vector3, type Group, type PerspectiveCamera } from "three";
 import { remnantMass, totalMass } from "./dynamics";
+import type { LabelBounds } from "./label-motion";
 import type { OrbiterImage } from "./orbiter-images";
 import { shadowToLensSpan, type createOpticalView } from "./optical-view";
 
@@ -10,7 +11,7 @@ const astronautIntro = "I build dev tools, apps, and all kinds of automations.";
 const remnantName = "Merger remnant";
 const cardId = "scene-details";
 const cardMargin = 14;
-const cardMaxWidth = 248;
+const cardMaxWidth = 262;
 const retainedPercent = Math.round(remnantMass / totalMass * 100);
 
 export function createSceneDetails(host: HTMLElement, signal: AbortSignal, schedule: () => void) {
@@ -53,6 +54,7 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
   group.append(card);
   host.append(group);
 
+  const bounds = { left: 0, top: 0, right: 0, bottom: 0 };
   const anchors = names.map(() => ({ x: 0, y: 0, size: 0 }));
   const astronautCenter = new Vector3();
   const astronautInView = new Vector3();
@@ -131,8 +133,9 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
     const anchor = anchors[index];
     anchor.x = x;
     anchor.y = y;
-    anchor.size = size;
+
     button.hidden = !visible || x < 0 || x > width || y < 0 || y > height;
+    anchor.size = button.hidden ? 0 : size;
     if (button.hidden) return;
     button.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
     button.style.setProperty("--inspection-size", `${size.toFixed(1)}px`);
@@ -140,7 +143,8 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
   }
 
   return {
-    dismiss,
+    dismiss, anchors,
+    get readout() { return card.hidden ? undefined : bounds; },
     isAstronaut(target: EventTarget | null) { return target === buttons[astronautIndex]; },
     press(event: PointerEvent) {
       if (event.pointerType === "mouse") return;
@@ -162,7 +166,7 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
       tapping = undefined;
     },
     draw(view: ReturnType<typeof createOpticalView>, astronaut: Group, camera: PerspectiveCamera, width: number, height: number,
-      image?: OrbiterImage | null,
+      area: LabelBounds, image?: OrbiterImage | null,
     ) {
       const remnant = view.secondaryLens.w === 0;
       if (remnant !== showingRemnant) {
@@ -175,6 +179,11 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
       for (const [index, frame] of frames.entries()) {
         positionTarget(index, frame.x, frame.y, frame.w * height * shadowToLensSpan,
           radii[index] > 0, index === Number(view.secondaryNear) ? 2 : 1, width, height);
+      }
+      if (!astronaut.visible) {
+        if (selected === astronautIndex) selected = undefined;
+        if (hovered === astronautIndex) hovered = undefined;
+        if (focused === astronautIndex) focused = undefined;
       }
       astronaut.getWorldPosition(astronautCenter);
       astronautInView.copy(astronautCenter).applyMatrix4(camera.matrixWorldInverse);
@@ -221,8 +230,13 @@ export function createSceneDetails(host: HTMLElement, signal: AbortSignal, sched
       const { x: anchorX, y: anchorY, size } = anchors[next];
       const left = MathUtils.clamp(anchorX - 90, cardMargin, width - cardWidth - cardMargin);
       const gap = size / 2 + 8;
-      const above = anchorY + gap + cardHeight > height - 48;
-      const top = MathUtils.clamp(above ? anchorY - gap - cardHeight : anchorY + gap, 12, height - cardHeight - 12);
+      const above = anchorY + gap + cardHeight > area.bottom && anchorY - area.top > area.bottom - anchorY;
+      const top = MathUtils.clamp(above ? anchorY - gap - cardHeight : anchorY + gap,
+        area.top, Math.max(area.top, area.bottom - cardHeight));
+      bounds.left = left;
+      bounds.right = left + cardWidth;
+      bounds.top = top;
+      bounds.bottom = top + cardHeight;
       const connector = (above ? anchorY - top - cardHeight : top - anchorY) - 10;
       card.dataset.side = above ? "above" : "below";
       card.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;

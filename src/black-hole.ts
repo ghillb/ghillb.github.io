@@ -1,6 +1,6 @@
 import type { MergerOptics } from "./merger";
 import {
-  Camera, GLSL3, LinearFilter, Mesh, NearestFilter, PlaneGeometry, Quaternion, RedFormat,
+  Camera, DataTexture, GLSL3, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, Mesh, NearestFilter, PlaneGeometry, Quaternion, RedFormat,
   Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget, type Texture,
 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
@@ -9,9 +9,10 @@ import opticsShader from "./optics.frag?raw";
 import coverageShader from "./orbiter-coverage.frag?raw";
 import { atlasColumns, atlasRows, coverageBlock, sourceCount, tileSize, type OrbiterImages } from "./orbiter-images";
 import { createGas, type DiskStyle } from "./gas";
+import { createTurbulence, turbulenceSize } from "./turbulence";
 import { createDeflectionTable } from "./lensing";
 
-import { createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
+import { bloomScales, createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
 
 const vertexShader = `
   varying vec2 vScreen;
@@ -31,6 +32,12 @@ export function createBlackHole() {
     magFilter: NearestFilter,
   });
   const deflection = createDeflectionTable();
+  const turbulence = new DataTexture(createTurbulence(), turbulenceSize, turbulenceSize);
+  turbulence.wrapS = turbulence.wrapT = RepeatWrapping;
+  turbulence.minFilter = LinearMipmapLinearFilter;
+  turbulence.magFilter = LinearFilter;
+  turbulence.generateMipmaps = true;
+  turbulence.needsUpdate = true;
   const view = createOpticalView();
   const settledLenses = [lensTarget(), lensTarget()] as const;
   const dragLenses = [lensTarget(), lensTarget()] as const;
@@ -44,11 +51,13 @@ export function createBlackHole() {
   });
   const beauty = imageTarget(2);
   beauty.textures[1].format = RedFormat;
-  const horizontal = imageTarget();
-  const bloom = imageTarget();
+  const down = bloomScales.map(() => imageTarget());
+  const up = bloomScales.slice(0, -1).map(() => imageTarget());
   const uniforms = {
+    uTurbulence: { value: turbulence },
     uLensSpan: { value: lensLinearSpan },
     uImageHeight: { value: 1 },
+    uGalaxyIntensity: { value: 1 },
     uJetIntensity: { value: 1 },
     uJetTime: { value: 0 },
     uObserver: { value: view.observer },
@@ -103,14 +112,15 @@ export function createBlackHole() {
   });
   const postUniforms = {
     uImage: { value: beauty.texture },
-    uBloom: { value: bloom.texture },
+    uBloom: { value: up[0].texture },
     uStep: { value: new Vector2() },
   };
   const postSettings = {
     uniforms: postUniforms, vertexShader, fragmentShader: opticsShader, depthTest: false, depthWrite: false,
   };
   const prefilter = new ShaderMaterial({ ...postSettings, defines: { BLOOM_PASS: 1, BLOOM_PREFILTER: 1 } });
-  const blur = new ShaderMaterial({ ...postSettings, defines: { BLOOM_PASS: 1 } });
+  const reduce = new ShaderMaterial({ ...postSettings, defines: { BLOOM_PASS: 1 } });
+  const expand = new ShaderMaterial({ ...postSettings, defines: { BLOOM_PASS: 1, BLOOM_UP: 1 } });
   const output = new ShaderMaterial(postSettings);
   const quad = new Mesh(geometry, output);
   quad.frustumCulled = false;
@@ -131,6 +141,27 @@ export function createBlackHole() {
     renderer.render(screen, screenCamera);
   }
 
+  function scatter(renderer: WebGLRenderer) {
+    let source = beauty;
+    for (const target of down) {
+      postUniforms.uImage.value = source.texture;
+      postUniforms.uStep.value.set(.25 / target.width, .25 / target.height);
+      reduce.uniformsNeedUpdate = true;
+      pass(renderer, target, source === beauty ? prefilter : reduce);
+      source = target;
+    }
+    for (let i = up.length - 1; i >= 0; i--) {
+      postUniforms.uImage.value = source.texture;
+      postUniforms.uBloom.value = down[i].texture;
+      postUniforms.uStep.value.set(.78 / source.width, .78 / source.height);
+      expand.uniformsNeedUpdate = true;
+      pass(renderer, up[i], expand);
+      source = up[i];
+    }
+    postUniforms.uImage.value = beauty.texture;
+    postUniforms.uBloom.value = source.texture;
+  }
+
   function invalidate() {
     lastOrientation.set(0, 0, 0, 0);
     lastTime = -1;
@@ -148,6 +179,10 @@ export function createBlackHole() {
       lastTime = -1;
     },
     get gas() { return gas; },
+    setGalaxyIntensity(intensity: number) {
+      uniforms.uGalaxyIntensity.value = intensity;
+      lastTime = -1;
+    },
     setJetIntensity(intensity: number) {
       uniforms.uJetIntensity.value = intensity;
       lastTime = -1;
@@ -216,13 +251,15 @@ export function createBlackHole() {
       const imageWidth = Math.max(1, Math.round(drawingBuffer.x * beautyScale));
       const imageHeight = Math.max(1, Math.round(drawingBuffer.y * beautyScale));
       uniforms.uImageHeight.value = imageHeight;
-      const bloomWidth = Math.max(1, Math.round(imageWidth / 4));
-      const bloomHeight = Math.max(1, Math.round(imageHeight / 4));
       const sizeChanged = beauty.width !== imageWidth || beauty.height !== imageHeight;
       if (sizeChanged) {
         beauty.setSize(imageWidth, imageHeight);
-        horizontal.setSize(bloomWidth, bloomHeight);
-        bloom.setSize(bloomWidth, bloomHeight);
+        bloomScales.forEach((scale, i) => {
+          const w = Math.max(1, Math.round(imageWidth / scale));
+          const h = Math.max(1, Math.round(imageHeight / scale));
+          down[i].setSize(w, h);
+          up[i]?.setSize(w, h);
+        });
         orbiters?.coverage.setSize(Math.ceil(imageWidth / coverageBlock), Math.ceil(imageHeight / coverageBlock));
       }
 
@@ -239,14 +276,8 @@ export function createBlackHole() {
         lastOrbiterLensing = orbiterLensing;
         activeOrbiters?.capture(renderer, camera, view, imageHeight);
         pass(renderer, beauty, radiance);
-        postUniforms.uImage.value = beauty.texture;
-        postUniforms.uStep.value.set(1.55 / bloomWidth, 0);
-        pass(renderer, horizontal, prefilter);
-        postUniforms.uImage.value = horizontal.texture;
-        postUniforms.uStep.value.set(0, 1.55 / bloomHeight);
-        pass(renderer, bloom, blur);
+        scatter(renderer);
       }
-      postUniforms.uImage.value = beauty.texture;
       pass(renderer, null, output);
       if (activeOrbiters) {
         // Fence the readback after the full-screen passes to avoid waiting on them next frame.
@@ -275,14 +306,15 @@ export function createBlackHole() {
       radiance.dispose();
       coverage.dispose();
       prefilter.dispose();
-      blur.dispose();
+      reduce.dispose();
+      expand.dispose();
       output.dispose();
       deflection.texture.dispose();
+      turbulence.dispose();
       for (const target of settledLenses) target.dispose();
       for (const target of dragLenses) target.dispose();
       beauty.dispose();
-      horizontal.dispose();
-      bloom.dispose();
+      for (const target of [...down, ...up]) target.dispose();
     },
   };
 }

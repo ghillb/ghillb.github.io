@@ -71,7 +71,7 @@ export function createMergeControls(host: HTMLElement, signal: AbortSignal, sche
   window.addEventListener("blur", cancel, local);
 
   return {
-    advance, cancel,
+    advance, cancel, button, status,
     get holding() { return !!hold; },
     press(event: PointerEvent) {
       if (event.target === button) begin(event.pointerId);

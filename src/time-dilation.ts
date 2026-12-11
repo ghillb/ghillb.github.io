@@ -99,6 +99,7 @@ export function createTimeDilation(field: ClockField, particles: ParticleState[]
       if (messengerRelaunched) messengerClock.clearHistory();
       for (const clock of clocks) clock.step(field, strength);
     },
+    resetOrbiter(index: number) { clocks[index].reset(); },
     orbiter(index: number, livePosition = false) {
       return clocks[index].observe(field.time, strength, livePosition);
     },

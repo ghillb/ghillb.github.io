@@ -1,35 +1,58 @@
 import {
-  AdditiveBlending, BufferGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments,
-  Mesh, MeshBasicMaterial, OctahedronGeometry, Vector3,
+  AdditiveBlending, BufferGeometry, CylinderGeometry, EdgesGeometry, Group, InstancedMesh,
+  Mesh, MeshBasicMaterial, Object3D, OctahedronGeometry, Vector3,
 } from "three";
-import { hologramColor, type OrbitalContact } from "./contacts";
+import { type OrbitalContact } from "./contacts";
 
 type Point = [number, number, number];
 
 export function createSatellite(contact: OrbitalContact) {
   const satellite = new Group();
   const model = new Group();
-  const primary = new LineBasicMaterial({
-    color: hologramColor, opacity: .92, transparent: true, blending: AdditiveBlending, depthWrite: false,
+  const primary = new MeshBasicMaterial({
+    color: 0xffd498, opacity: .92, transparent: true, blending: AdditiveBlending, depthWrite: false,
   });
-  const secondary = new LineBasicMaterial({
-    color: 0xf57837, opacity: .58, transparent: true, blending: AdditiveBlending, depthWrite: false,
+  const secondary = new MeshBasicMaterial({
+    color: 0x8dbdff, opacity: .58, transparent: true, blending: AdditiveBlending, depthWrite: false,
   });
   const surface = new MeshBasicMaterial({
-    color: 0xda6326, opacity: .19, transparent: true, blending: AdditiveBlending, depthWrite: false,
+    color: 0xef8b40, opacity: .19, transparent: true, blending: AdditiveBlending, depthWrite: false,
   });
-  const light = new MeshBasicMaterial({ color: 0xffd3a4 });
+  const light = new MeshBasicMaterial({ color: 0xfff6df });
+
+  // A one-pixel WebGL line disappears when a lensed atlas tile is minified.
+  // Give the trusses a world-space width, with one instanced draw per frame.
+  const rod = new CylinderGeometry(1, 1, 1, 6);
+  function truss(lines: BufferGeometry, material: MeshBasicMaterial, width: number) {
+    const points = lines.getAttribute("position");
+    const struts = new InstancedMesh(rod, material, points.count / 2);
+    const pose = new Object3D();
+    const axis = new Vector3(0, 1, 0);
+    const a = new Vector3();
+    const b = new Vector3();
+    for (let i = 0; i < points.count; i += 2) {
+      a.fromBufferAttribute(points, i);
+      b.fromBufferAttribute(points, i + 1);
+      pose.position.lerpVectors(a, b, .5);
+      pose.scale.set(width, b.distanceTo(a), width);
+      pose.quaternion.setFromUnitVectors(axis, b.sub(a).normalize());
+      pose.updateMatrix();
+      struts.setMatrixAt(i / 2, pose.matrix);
+    }
+    lines.dispose();
+    return struts;
+  }
 
   function shell(geometry: BufferGeometry, material = primary) {
     const group = new Group();
-    group.add(new Mesh(geometry, surface), new LineSegments(new EdgesGeometry(geometry), material));
+    group.add(new Mesh(geometry, surface), truss(new EdgesGeometry(geometry), material, .026));
     model.add(group);
     return group;
   }
 
   function strokes(points: Point[], material = primary) {
     const geometry = new BufferGeometry().setFromPoints(points.map((point) => new Vector3(...point)));
-    model.add(new LineSegments(geometry, material));
+    model.add(truss(geometry, material, .043));
   }
 
   if (contact.shape === "compute") {
@@ -88,7 +111,7 @@ export function createSatellite(contact: OrbitalContact) {
     scan(time: number, locked: boolean) {
       const pulse = .5 + .5 * Math.sin(time * 2.1 + contact.phase);
       primary.opacity = locked ? 1 : .77 + .15 * pulse;
-      secondary.opacity = locked ? .82 : .46 + .12 * pulse;
+      secondary.opacity = locked ? .95 : .7 + .13 * pulse;
       surface.opacity = locked ? .28 : .19;
     },
   };

@@ -1,9 +1,10 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, IcosahedronGeometry,
-  Mesh, MeshBasicMaterial, Points, ShaderMaterial, Vector3,
+  Mesh, MeshStandardMaterial, PlaneGeometry, Points, ShaderMaterial, Vector3,
 } from "three";
 import { binaryAt, binaryPeriod, createGravityStep, majorMass, remnantMass, simulationStep } from "./dynamics";
 import { primaryDisk, secondaryDisk } from "./gas";
+import { displayFactor, projectOrbit } from "./projection";
 import { cometContact } from "./contacts";
 
 const cometLifetime = 2.1;
@@ -62,7 +63,8 @@ function cloud(capacity: number, color: number) {
         if (tracer.age >= lifetime) continue;
         const { x, y, z } = tracer.position;
         const age = tracer.age / lifetime;
-        positions.setXYZ(count, x * scale.x, y * scale.y, z * scale.z);
+        const factor = displayFactor(tracer.position.length());
+        positions.setXYZ(count, x * scale.x * factor, y * scale.y * factor, z * scale.z * factor);
         const fade = Math.min(1, age * 16) * (1 - age) ** 1.45;
         emission.setXY(count, tracer.light * fade, tracer.size * (1 + age * .85));
         count++;
@@ -78,11 +80,36 @@ function cloud(capacity: number, color: number) {
 export function createComet(motion = binaryAt) {
   const group = new Group();
   const comet = new Group();
-  const nucleus = new Mesh(new IcosahedronGeometry(.51, 1), new MeshBasicMaterial({ color: 0xffbe81 }));
+  const nucleus = new Mesh(new IcosahedronGeometry(.37, 1),
+    new MeshStandardMaterial({ color: 0xe7fbff, flatShading: true, emissive: 0x406990 }));
   nucleus.scale.set(1.15, .83, .91);
-  comet.add(nucleus);
+  // The coma faces the observer in both the direct view and the lens atlas.
+  const coma = new Mesh(new PlaneGeometry(3.2, 3.2), new ShaderMaterial({
+    transparent: true, blending: AdditiveBlending, depthWrite: false,
+    vertexShader: `
+      varying vec2 vOffset;
+      void main() {
+        vec4 center = modelViewMatrix[3];
+        center.xy += position.xy * length(modelViewMatrix[0].xyz);
+        gl_Position = projectionMatrix * center;
+        vOffset = uv * 2. - 1.;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vOffset;
+      void main() {
+        float r = length(vOffset);
+        float glint = exp(-52. * abs(vOffset.x + .26 * vOffset.y))
+          + exp(-52. * abs(vOffset.y - .26 * vOffset.x));
+        float haze = (exp(-4.2 * r) + .36 * glint) * (1. - smoothstep(.18, .99, r));
+        gl_FragColor = vec4(.32, .67, 1., haze);
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
+  comet.add(nucleus, coma);
   comet.scale.setScalar(cometContact.size);
-  const dust = cloud(1536, 0xff914c);
+  const dust = cloud(1536, 0x85caff);
   group.add(comet, dust.points);
 
   const gravity = createGravityStep(motion);
@@ -114,10 +141,10 @@ export function createComet(motion = binaryAt) {
       radial.copy(visitor.position).normalize();
       offset.set(random() - .5, random() - .5, random() - .5);
       tracer.position.copy(visitor.position).addScaledVector(offset, .13);
-      tracer.velocity.copy(visitor.velocity).addScaledVector(radial, .45 + random() * .88)
+      tracer.velocity.copy(visitor.velocity).addScaledVector(radial, .67 + random() * 1.13)
         .addScaledVector(offset, .16 + random() * .35);
       const diffuse = random() < .24;
-      tracer.light = diffuse ? .023 + .027 * random() : .10 + .14 * random() + .07 * exposure;
+      tracer.light = diffuse ? .028 + .037 * random() : .12 + .15 * random() + .07 * exposure;
       tracer.size = diffuse ? .09 + .065 * random() : .023 + .023 * random();
     }
   }
@@ -161,7 +188,7 @@ export function createComet(motion = binaryAt) {
       return relaunched;
     },
     draw(scale: Vector3, height: number, { position, time }: { position: Vector3; time: number }) {
-      comet.position.copy(position).multiply(scale);
+      projectOrbit(comet.position.copy(position), scale);
       comet.rotation.set(time * .74, time * .43, time * .56);
       dust.draw(scale, height, cometLifetime);
     },

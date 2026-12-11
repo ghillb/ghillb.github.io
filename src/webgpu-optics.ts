@@ -2,8 +2,9 @@ import type { MergerOptics } from "./merger";
 import { Quaternion, Vector2, Vector4 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import { defaultDiskStyle, gasProfiles, type DiskStyle } from "./gas";
+import { createTurbulence, downsample, turbulenceSize } from "./turbulence";
 import { createDeflectionTable } from "./lensing";
-import { createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
+import { bloomScales, createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
 import { createWebGpuGas } from "./webgpu-gas";
 import accretion from "./accretion.wgsl?raw";
 import optics from "./optics.wgsl?raw";
@@ -34,6 +35,19 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
   device.queue.writeTexture({ texture: deflectionTexture }, data as Uint8Array<ArrayBuffer>, { bytesPerRow: width * 4 }, [width, 1]);
   deflection.texture.dispose();
 
+  const turbulence = device.createTexture({
+    size: [turbulenceSize, turbulenceSize], format: "rgba8unorm", mipLevelCount: 1 + Math.log2(turbulenceSize),
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  let pixels: Uint8Array = createTurbulence();
+  for (let size = turbulenceSize, mipLevel = 0; size >= 1; size /= 2, mipLevel++) {
+    device.queue.writeTexture({ texture: turbulence, mipLevel }, pixels as Uint8Array<ArrayBuffer>,
+      { bytesPerRow: size * 4 }, [size, size]);
+    if (size > 1) pixels = downsample(pixels, size);
+  }
+  const repeatSampler = device.createSampler({
+    minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat",
+  });
   const smoothSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const gasSampler = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "repeat" });
   const accretionModule = device.createShaderModule({ label: "Schwarzschild optics and binary deflection", code: accretion });
@@ -46,8 +60,9 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
   });
   const lensPass = pipeline(accretionModule, "lens", ["rgba8unorm", "rgba8unorm"]);
   const radiancePass = pipeline(accretionModule, "radiance");
-  const horizontalPass = pipeline(opticsModule, "horizontal");
-  const verticalPass = pipeline(opticsModule, "vertical");
+  const prefilterPass = pipeline(opticsModule, "prefilter");
+  const reducePass = pipeline(opticsModule, "reduce");
+  const expandPass = pipeline(opticsModule, "expand");
   const outputPass = pipeline(opticsModule, "output", [format]);
   const lensBindings = device.createBindGroup({
     layout: lensPass.getBindGroupLayout(0),
@@ -63,16 +78,17 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
   }
 
   let lenses: { major: ReturnType<typeof target>; minor: ReturnType<typeof target> } | undefined;
-  let images: { beauty: ReturnType<typeof target>; horizontal: ReturnType<typeof target>; bloom: ReturnType<typeof target> } | undefined;
+  type Target = ReturnType<typeof target>;
+  type BloomStep = { pass: GPURenderPipeline; bindings: GPUBindGroup; output: Target };
+  let images: { beauty: Target; bloom: BloomStep[] } | undefined;
   let radianceBindings: GPUBindGroup;
-  let horizontalBindings: GPUBindGroup;
-  let verticalBindings: GPUBindGroup;
   let outputBindings: GPUBindGroup;
   let lensWidth = 0;
   let imageWidth = 0;
   let imageHeight = 0;
   let lastTime = -1;
   let classicSky = false;
+  let galaxyIntensity = 1;
   let jetIntensity = 1;
 
   function bindRadiance() {
@@ -87,6 +103,8 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
         { binding: 4, resource: deflectionTexture.createView() },
         { binding: 5, resource: gasSampler },
         { binding: 6, resource: smoothSampler },
+        { binding: 7, resource: turbulence.createView() },
+        { binding: 8, resource: repeatSampler },
       ],
     });
   }
@@ -108,20 +126,33 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     bindRadiance();
   }
 
-  function resizeImage(width: number, height: number) {
+  function releaseImages() {
     images?.beauty.texture.destroy();
-    images?.horizontal.texture.destroy();
-    images?.bloom.texture.destroy();
-    const bloomWidth = Math.max(1, Math.round(width / 4));
-    const bloomHeight = Math.max(1, Math.round(height / 4));
-    images = {
-      beauty: target("Binary radiance", width, height),
-      horizontal: target("Horizontal bloom", bloomWidth, bloomHeight),
-      bloom: target("Bloom", bloomWidth, bloomHeight),
-    };
-    horizontalBindings = opticsBindings(horizontalPass, images.beauty.view);
-    verticalBindings = opticsBindings(verticalPass, images.horizontal.view);
-    outputBindings = opticsBindings(outputPass, images.beauty.view, images.bloom.view);
+    for (const step of images?.bloom ?? []) step.output.texture.destroy();
+  }
+
+  function resizeImage(width: number, height: number) {
+    releaseImages();
+    const beauty = target("Binary radiance", width, height);
+    const bloom: BloomStep[] = [];
+    function level(scale: number) {
+      return target("Optical scatter", Math.max(1, Math.round(width / scale)), Math.max(1, Math.round(height / scale)));
+    }
+    let source = beauty;
+    for (const scale of bloomScales) {
+      const pass = source === beauty ? prefilterPass : reducePass;
+      const output = level(scale);
+      bloom.push({ pass, bindings: opticsBindings(pass, source.view), output });
+      source = output;
+    }
+    for (let i = bloomScales.length - 2; i >= 0; i--) {
+      const output = level(bloomScales[i]);
+      const bindings = opticsBindings(expandPass, source.view, bloom[i].output.view);
+      bloom.push({ pass: expandPass, bindings, output });
+      source = output;
+    }
+    images = { beauty, bloom };
+    outputBindings = opticsBindings(outputPass, beauty.view, source.view);
     imageWidth = width;
     imageHeight = height;
   }
@@ -144,7 +175,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     values.set(matrix.slice(6, 9), 8);
     view.observer.toArray(values, 12);
     values[15] = lensLinearSpan;
-    values.set([view.frustum.x, view.frustum.y, lensFrustum, lensFrustum], 16);
+    values.set([view.frustum.x, view.frustum.y, lensFrustum, galaxyIntensity], 16);
     view.primaryFrame.toArray(values, 20);
     view.secondaryFrame.toArray(values, 24);
     view.primaryLens.toArray(values, 28);
@@ -179,6 +210,10 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     canvas, device, dragLensSize, highQuality, view,
     get gas() { return gas; },
     modules: [accretionModule, opticsModule, gas.module],
+    setGalaxyIntensity(intensity: number) {
+      galaxyIntensity = intensity;
+      lastTime = -1;
+    },
     setJetIntensity(intensity: number) {
       jetIntensity = intensity;
       lastTime = -1;
@@ -234,8 +269,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
         lastTime = time;
         if (lensStale) draw(encoder, lensPass, lensBindings, lenses.major.view, lenses.minor.view);
         draw(encoder, radiancePass, radianceBindings, images.beauty.view);
-        draw(encoder, horizontalPass, horizontalBindings, images.horizontal.view);
-        draw(encoder, verticalPass, verticalBindings, images.bloom.view);
+        for (const step of images.bloom) draw(encoder, step.pass, step.bindings, step.output.view);
       }
       draw(encoder, outputPass, outputBindings, context.getCurrentTexture().createView());
       device.queue.submit([encoder.finish()]);
@@ -267,12 +301,11 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     dispose() {
       frame.destroy();
       deflectionTexture.destroy();
+      turbulence.destroy();
       gas.dispose();
       lenses?.major.texture.destroy();
       lenses?.minor.texture.destroy();
-      images?.beauty.texture.destroy();
-      images?.horizontal.texture.destroy();
-      images?.bloom.texture.destroy();
+      releaseImages();
       context.unconfigure();
       canvas.remove();
       device.destroy();

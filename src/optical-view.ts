@@ -1,6 +1,7 @@
 import { Matrix3, Matrix4, Quaternion, Vector2, Vector3, Vector4 } from "three";
 import type { Group, PerspectiveCamera } from "three";
 
+export const bloomScales = [4, 8, 16, 32] as const;
 export const observerRadius = 36;
 const lensSpan = 10.95;
 const lensSine = lensSpan / observerRadius * Math.sqrt(1 - 1 / observerRadius);
