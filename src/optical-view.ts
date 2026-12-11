@@ -5,7 +5,7 @@ export const observerRadius = 36;
 const lensSpan = 10.95;
 const lensSine = lensSpan / observerRadius * Math.sqrt(1 - 1 / observerRadius);
 export const lensFrustum = Math.tan(Math.asin(lensSine));
-const lensLinearSpan = observerRadius * lensFrustum / Math.sqrt(1 - 1 / observerRadius);
+export const lensLinearSpan = observerRadius * lensFrustum / Math.sqrt(1 - 1 / observerRadius);
 // The Schwarzschild critical impact parameter in units of the horizon radius.
 export const shadowToLensSpan = Math.sqrt(27) / (2 * lensLinearSpan);
 

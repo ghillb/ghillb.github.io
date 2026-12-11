@@ -417,7 +417,7 @@ h1, h2, p { margin: 0; }
   border-bottom: 1px solid currentColor;
   transform: rotate(45deg);
 }
-.flight-select select {
+.flight-select select, #jet-toggle {
   appearance: none;
   padding: 6px 13px 6px 2px;
   border: 0;
@@ -430,6 +430,59 @@ h1, h2, p { margin: 0; }
 }
 .flight-select select:hover, .flight-select select:focus-visible { color: var(--paper); }
 .flight-select option { color: var(--paper); background: #20140e; }
+#jet-control { pointer-events: auto; }
+#jet-control::after { pointer-events: none; }
+#jet-control:has([aria-expanded="true"]) { color: var(--paper); }
+#jet-panel {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + var(--bridge, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #1a100cf8;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: 0 9px 28px #040305aa;
+}
+/* Keep hover continuous between the trigger and the raised panel. */
+#jet-panel::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  inset-inline: 0;
+  height: calc(var(--bridge, 0px) + 1px);
+}
+#jet-intensity {
+  appearance: none;
+  width: 132px;
+  height: 28px;
+  margin: 0;
+  background: linear-gradient(to right, var(--accent) var(--level), var(--border) var(--level)) center / 100% 3px no-repeat;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+#jet-intensity:focus-visible { outline-offset: 0; border-radius: 3px; }
+#jet-intensity::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb, 11px);
+  height: var(--thumb, 11px);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 7px #ffae7666;
+}
+#jet-intensity::-moz-range-thumb {
+  width: var(--thumb, 11px);
+  height: var(--thumb, 11px);
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 7px #ffae7666;
+}
+#jet-level { width: 4ch; text-align: right; color: var(--accent); }
 .contacts-list {
   position: absolute;
   z-index: 6;
@@ -532,6 +585,8 @@ h1, h2, p { margin: 0; }
   .flight-controls { gap: 4px; }
   .flight-controls .hud-button { width: 36px; min-height: 36px; }
   .flight-hint { display: none; }
+  #jet-intensity { --thumb: 17px; width: min(48vw, 200px); height: 40px; }
+  #jet-toggle { min-height: 36px; }
   .contacts-list { top: max(61px, calc(env(safe-area-inset-top) + 47px)); right: 15px; }
   .flight-hud { bottom: max(14px, calc(env(safe-area-inset-bottom) + 7px)); font-size: .69rem; }
   .target { --target-size: 48px; }
@@ -542,6 +597,10 @@ h1, h2, p { margin: 0; }
   .breadcrumbs ol, .breadcrumbs li { gap: 7px; }
   #post-crumb::before { margin-right: 7px; }
   .archive-posts a { grid-template-columns: 1fr; }
+}
+
+@media (hover: none) {
+  #jet-panel::after { display: none; }
 }
 
 @media (max-width: 370px) {

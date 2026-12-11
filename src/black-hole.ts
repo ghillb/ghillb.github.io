@@ -11,7 +11,7 @@ import { atlasColumns, atlasRows, coverageBlock, sourceCount, tileSize, type Orb
 import { createGas, type DiskStyle } from "./gas";
 import { createDeflectionTable } from "./lensing";
 
-import { createOpticalView, lensFrustum, shouldResizeLens } from "./optical-view";
+import { createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
 
 const vertexShader = `
   varying vec2 vScreen;
@@ -47,6 +47,10 @@ export function createBlackHole() {
   const horizontal = imageTarget();
   const bloom = imageTarget();
   const uniforms = {
+    uLensSpan: { value: lensLinearSpan },
+    uImageHeight: { value: 1 },
+    uJetIntensity: { value: 1 },
+    uJetTime: { value: 0 },
     uObserver: { value: view.observer },
     uViewToSystem: { value: view.viewToSystem },
     uFrustum: { value: view.frustum },
@@ -144,6 +148,10 @@ export function createBlackHole() {
       lastTime = -1;
     },
     get gas() { return gas; },
+    setJetIntensity(intensity: number) {
+      uniforms.uJetIntensity.value = intensity;
+      lastTime = -1;
+    },
     setClassicSky(classic: boolean) {
       uniforms.uClassicSky.value = Number(classic);
       lastTime = -1;
@@ -175,6 +183,7 @@ export function createBlackHole() {
         primaryDisk.horizon * (merger?.primaryScale ?? 1),
         secondaryDisk.horizon * (merger?.secondaryScale ?? 1),
       );
+      uniforms.uJetTime.value = time;
       uniforms.uSecondaryNear.value = view.secondaryNear ? 1 : 0;
       uniforms.uMerger.value.set(merger?.primaryEmission ?? 1, merger?.secondaryEmission ?? 1, merger?.shearX ?? 0, merger?.shearY ?? 0);
 
@@ -206,6 +215,7 @@ export function createBlackHole() {
 
       const imageWidth = Math.max(1, Math.round(drawingBuffer.x * beautyScale));
       const imageHeight = Math.max(1, Math.round(drawingBuffer.y * beautyScale));
+      uniforms.uImageHeight.value = imageHeight;
       const bloomWidth = Math.max(1, Math.round(imageWidth / 4));
       const bloomHeight = Math.max(1, Math.round(imageHeight / 4));
       const sizeChanged = beauty.width !== imageWidth || beauty.height !== imageHeight;

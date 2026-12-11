@@ -25,6 +25,7 @@ type WebGpuOptics = Awaited<ReturnType<typeof createWebGpuOptics>>;
 
 interface FieldOptions {
   targets: Map<string, HTMLAnchorElement>;
+  flightHud: HTMLElement;
   paused: boolean;
   webgpu?: WebGpuOptics;
   onAvailability: (available: boolean) => void;
@@ -55,7 +56,7 @@ interface LabelMotion extends LabelPlacement, LabelPosition {
 
 function placeLabel(
   x: number, y: number, hitSize: number, labelWidth: number, labelHeight: number, width: number, height: number,
-  placed: LabelBounds[], preferredShift: number, previous?: LabelPlacement,
+  labelBottom: number, placed: LabelBounds[], preferredShift: number, previous?: LabelPlacement,
 ) {
   const outward = x < width / 2 ? "left" : "right";
   const other = outward === "left" ? "right" : "left";
@@ -67,7 +68,7 @@ function placeLabel(
     for (const shift of offsets) {
       const centerY = y + shift;
       const bounds = { left, right: left + labelWidth, top: centerY - labelHeight / 2, bottom: centerY + labelHeight / 2 };
-      const viewportOverlap = Math.max(0, 9 - left, bounds.right - width + 9, 76 - bounds.top, bounds.bottom - height + 47);
+      const viewportOverlap = Math.max(0, 9 - left, bounds.right - width + 9, 76 - bounds.top, bounds.bottom - labelBottom);
       const dx = left + labelWidth / 2 - width / 2;
       const dy = centerY - height / 2 + dx * .12;
       const apertureDistance = Math.hypot(dx / (width * .34), dy / (height * .25));
@@ -213,12 +214,19 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   let narrow = 0;
   let width = 0;
   let height = 0;
+  let labelBottom = 0;
   let highlighted: string | null = null;
+
+  function measureHud() {
+    labelBottom = options.flightHud.hidden ? height - 47 : options.flightHud.offsetTop - 4;
+    schedule();
+  }
 
   function resize() {
     width = host.clientWidth;
     height = host.clientHeight;
     if (!width || !height) return;
+    measureHud();
     labelMotion.fill(undefined);
 
     const aspect = width / height;
@@ -323,8 +331,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       const minX = 9 + halfWidth;
       const maxX = Math.max(minX, width - 9 - halfWidth);
       const minY = 76 + halfHeight;
-      const maxY = Math.max(minY, height - 47 - halfHeight);
-      const label = placeLabel(x, y, hitSize, labelWidth, labelHeight, width, height, placed,
+      const maxY = Math.max(minY, labelBottom - halfHeight);
+      const label = placeLabel(x, y, hitSize, labelWidth, labelHeight, width, height, labelBottom, placed,
         entry.id === cometContact.id ? -24 : 0, previous);
       const aimX = MathUtils.clamp(label.bounds.left + halfWidth, minX, maxX);
       const aimY = MathUtils.clamp(y + label.shift, minY, maxY);
@@ -516,6 +524,11 @@ export function createField(host: HTMLElement, options: FieldOptions) {
       schedule();
     }
     return orbiters?.enabled ? "lensed" : "direct";
+  }
+
+  function setJetIntensity(intensity: number) {
+    hole.setJetIntensity(intensity);
+    schedule();
   }
 
   function setTimeDilation(next: "off" | "on") {
@@ -727,6 +740,8 @@ export function createField(host: HTMLElement, options: FieldOptions) {
   });
   const observer = new ResizeObserver(resize);
   observer.observe(host);
+  const hudObserver = new ResizeObserver(measureHud);
+  hudObserver.observe(options.flightHud);
   for (const label of labels) if (label) labelObserver.observe(label);
   resize();
 
@@ -738,6 +753,7 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     waves.dispose();
     orbiters?.dispose();
     observer.disconnect();
+    hudObserver.disconnect();
     labelObserver.disconnect();
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();
@@ -754,5 +770,5 @@ export function createField(host: HTMLElement, options: FieldOptions) {
     renderer.domElement.remove();
   }
 
-  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, setTimeDilation, reset, highlight, dispose, benchmark };
+  return { setPaused, setDiskStyle, setSkyStyle, setOrbiterLensing, setJetIntensity, setTimeDilation, reset, highlight, dispose, benchmark };
 }

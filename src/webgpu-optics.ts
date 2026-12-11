@@ -3,7 +3,7 @@ import { Quaternion, Vector2, Vector4 } from "three";
 import type { Group, LineBasicMaterial, PerspectiveCamera, Vector3, WebGLRenderer } from "three";
 import { defaultDiskStyle, gasProfiles, type DiskStyle } from "./gas";
 import { createDeflectionTable } from "./lensing";
-import { createOpticalView, lensFrustum, shouldResizeLens } from "./optical-view";
+import { createOpticalView, lensFrustum, lensLinearSpan, shouldResizeLens } from "./optical-view";
 import { createWebGpuGas } from "./webgpu-gas";
 import accretion from "./accretion.wgsl?raw";
 import optics from "./optics.wgsl?raw";
@@ -73,6 +73,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
   let imageHeight = 0;
   let lastTime = -1;
   let classicSky = false;
+  let jetIntensity = 1;
 
   function bindRadiance() {
     if (!lenses) return;
@@ -135,13 +136,14 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     render.end();
   }
 
-  function writeFrame(merger?: MergerOptics) {
+  function writeFrame(time: number, merger?: MergerOptics) {
     const { primary: primaryDisk, secondary: secondaryDisk, tidal } = gas.profile;
     const matrix = view.viewToSystem.elements;
     values.set(matrix.slice(0, 3), 0);
     values.set(matrix.slice(3, 6), 4);
     values.set(matrix.slice(6, 9), 8);
     view.observer.toArray(values, 12);
+    values[15] = lensLinearSpan;
     values.set([view.frustum.x, view.frustum.y, lensFrustum, lensFrustum], 16);
     view.primaryFrame.toArray(values, 20);
     view.secondaryFrame.toArray(values, 24);
@@ -150,13 +152,16 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     primaryDisk.x.toArray(values, 36);
     values[39] = primaryDisk.outer;
     primaryDisk.y.toArray(values, 40);
+    values[43] = imageHeight;
     secondaryDisk.x.toArray(values, 44);
     values[47] = secondaryDisk.outer;
     secondaryDisk.y.toArray(values, 48);
+    values[51] = jetIntensity;
     deflection.domain.toArray(values, 52);
     values[56] = view.secondaryNear ? 1 : 0;
     values[57] = Number(tidal);
     values[58] = Number(classicSky);
+    values[59] = time;
     values[60] = merger?.primaryEmission ?? 1;
     values[61] = merger?.secondaryEmission ?? 1;
     values[62] = merger?.shearX ?? 0;
@@ -174,6 +179,10 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
     canvas, device, dragLensSize, highQuality, view,
     get gas() { return gas; },
     modules: [accretionModule, opticsModule, gas.module],
+    setJetIntensity(intensity: number) {
+      jetIntensity = intensity;
+      lastTime = -1;
+    },
     setClassicSky(classic: boolean) {
       classicSky = classic;
       lastTime = -1;
@@ -219,7 +228,7 @@ function initialise(device: GPUDevice, format: GPUTextureFormat, canvas: HTMLCan
       const encoder = device.createCommandEncoder();
       gas.record(encoder);
       if (lensStale || imageStale || time !== lastTime || !previousPrimary.equals(view.primaryFrame) || !previousSecondary.equals(view.secondaryFrame)) {
-        writeFrame(merger);
+        writeFrame(time, merger);
         previousPrimary.copy(view.primaryFrame);
         previousSecondary.copy(view.secondaryFrame);
         lastTime = time;

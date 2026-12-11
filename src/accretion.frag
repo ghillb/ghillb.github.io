@@ -18,6 +18,10 @@ uniform vec4 uPrimary;
 uniform vec4 uSecondary;
 uniform vec4 uPrimaryLens;
 uniform vec4 uSecondaryLens;
+uniform float uLensSpan;
+uniform float uJetTime;
+uniform float uJetIntensity;
+uniform float uImageHeight;
 uniform float uSecondaryNear;
 uniform float uTidalDisk;
 uniform float uClassicSky;
@@ -279,6 +283,64 @@ vec4 filteredRadiance(sampler2D lensMap, sampler2D gas, vec2 uv, float outer, fl
 }
 
 #ifndef LENS_PASS
+// Convolve narrow strands with a pixel footprint, preserving their energy.
+float strand(float r, float radius, float pixel) {
+  float variance = radius * radius + pixel * pixel / 6.0;
+  return radius * inversesqrt(variance) * exp(-r * r / variance);
+}
+
+// Project the disk normal into the lens plane, in horizon radii.
+vec3 jetEmission(vec2 local, vec3 normal, float time, float seed, float opacity, float pixelSize) {
+  if (uJetIntensity == 0.0) return vec3(0.0);
+  vec3 axis = normal * uViewToSystem;
+  float span = length(axis.xy);
+  if (span < .08) return vec3(0.0);
+  vec2 direction = axis.xy / span;
+  vec2 point = local * uLensSpan;
+  float along = dot(point, direction);
+  float z = abs(along) / span;
+  float side = dot(point, vec2(-direction.y, direction.x));
+  float envelope = .12 + .056 * z;
+  if (z > 39.0 || abs(along) < 2.35 || abs(side) > 3.8 * envelope) return vec3(0.0);
+
+  // The fast spine and slower outer plasma arrive at different apparent speeds.
+  float mu = sign(along) * axis.z;
+  float delay = 1.0 - .88 * mu;
+  float flow = z * delay - time * 10.0 + seed;
+  float outerFlow = z * (1.0 - .55 * mu) - time * 6.25 + seed;
+  float pulse = valueNoise(vec2(flow * .32, seed), 256.0);
+  float eddy = valueNoise(vec2(outerFlow * .24, seed + 8.0), 256.0) - .5;
+
+  // Standing compression zones get farther apart as the jet opens.
+  float phase = 12.0 * log(1.0 + .14 * z) + seed;
+  float shock = exp(5.5 * (cos(phase) - 1.0));
+  float width = envelope * (1.0 - .25 * shock + .18 * eddy);
+  float pixel = pixelSize / width;
+  float x = side / width - .32 * eddy;
+  float twist = .55 * outerFlow + .85 * eddy;
+  float warp = valueNoise(vec2(outerFlow * .53, x * 2.3 + seed), 256.0) - .5;
+  float r = x + .19 * warp;
+  float fine = valueNoise(vec2(outerFlow * 1.4, r * 7.0 + seed), 256.0);
+  float textureGain = 1.0 + .85 * warp + (fine - .5) * (1.0 - smoothstep(.08, .42, pixel));
+
+  float knots = .38 + 2.5 * pulse * pulse * pulse + .6 * shock;
+  float spine = strand(x - .09 * sin(twist), .22, pixel) * knots;
+  float threads = strand(r - .52 * sin(twist), .115, pixel)
+    + .76 * strand(r + .60 * sin(twist + .7), .14, pixel);
+  float rim = strand(abs(r) - .84, .16, pixel);
+  float sheath = exp(-1.6 * r * r);
+  float halo = exp(-.42 * x * x);
+  vec3 light = vec3(.83, .95, 1.0) * spine
+    + vec3(.31, .66, 1.0) * threads * (.22 + .36 * pulse) * textureGain
+    + vec3(.10, .36, 1.0) * (rim * .19 + sheath * (.34 + .38 * shock)) * textureGain
+    + vec3(.15, .22, .62) * halo * .098;
+  // Compress the Doppler contrast so the counterjet remains visible.
+  float beam = min(3.2, 1.0 / (delay * delay));
+  float fade = smoothstep(2.35, 3.65, abs(along)) * (1.0 - smoothstep(13.0, 39.0, z));
+  float visibility = 1.0 - opacity * (1.0 - smoothstep(-.16, .16, mu));
+  return light * (uJetIntensity * beam * fade * visibility * 5.0 / (z + 1.0));
+}
+
 struct OpticalLayer {
   vec4 light;
   float depth;
@@ -286,7 +348,11 @@ struct OpticalLayer {
 
 OpticalLayer observeHole(sampler2D lensMap, sampler2D gas, vec2 screen, vec4 frame, vec4 lens, vec3 axisX, vec3 axisY, float outer) {
   vec2 local = (screen - frame.xy) / frame.zw;
-  if (max(abs(local.x), abs(local.y)) > 1.0) return OpticalLayer(vec4(0.0), lens.z);
+  vec3 normal = cross(axisX, axisY);
+  float pixelSize = 2.0 * uLensSpan / (frame.w * uImageHeight);
+  if (max(abs(local.x), abs(local.y)) > 1.0) {
+    return OpticalLayer(vec4(jetEmission(local, normal, uJetTime, outer, 0.0, pixelSize), 0.0), lens.z);
+  }
   vec3 ray = normalize(uViewToSystem * vec3(local * uLensFrustum, -1.0));
   float inverseRadius = 1.0 / length(uObserver);
   vec3 radial = uObserver * inverseRadius;
@@ -300,7 +366,8 @@ OpticalLayer observeHole(sampler2D lensMap, sampler2D gas, vec2 screen, vec4 fra
     vec3 offset = radius * (cos(azimuth) * axisX + sin(azimuth) * axisY);
     depth += dot(offset, uViewToSystem[2]);
   }
-  vec4 light = filteredRadiance(lensMap, gas, uv, outer, dot(angular, cross(axisX, axisY)));
+  vec4 light = filteredRadiance(lensMap, gas, uv, outer, dot(angular, normal));
+  light.rgb += jetEmission(local, normal, uJetTime, outer, light.a, pixelSize);
   return OpticalLayer(light, depth);
 }
 

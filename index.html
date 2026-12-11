@@ -84,6 +84,13 @@
               <option value="direct">Direct orbiters</option>
             </select>
           </span>
+          <span id="jet-control" class="flight-select">
+            <button type="button" id="jet-toggle" aria-expanded="false" aria-controls="jet-panel">Jet intensity</button>
+            <span id="jet-panel" hidden>
+              <input id="jet-intensity" type="range" min="0" max="100" value="50" aria-labelledby="jet-toggle">
+              <span id="jet-level" aria-hidden="true">50%</span>
+            </span>
+          </span>
           <span class="flight-select">
             <select id="time-dilation" aria-label="Orbiter time dilation">
               <option value="off">Time dilation off</option>

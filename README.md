@@ -13,6 +13,8 @@ bun run dev
 
 Run `bun run build` to build the complete static site in `dist/`. Run `bun run preview` after building to check the Archives, article URLs, and feed locally. WebGL is the default renderer. Its lensing pass uses the orbiters’ camera depths and splits Messenger’s trail into depth bands. Add `?renderer=webgpu` to try the experimental sky and disk renderer with the orbiters on a separate overlay.
 
+Each disk launches a pair of animated jets along its normal. Hover over Jet intensity or tap it to reveal the slider. Set it to 0% to hide both pairs, 50% for the default, or 100% for eight times the default light output. Their apparent motion and brightness approximate light travel time and Doppler beaming at 0.88c, with contrast compressed to keep the receding jet visible. The jets are a visual model and do not affect the gas or orbital dynamics.
+
 Orbiter time dilation combines the two holes’ Schwarzschild potentials with a speed-dependent clock rate, then approximates the near-horizon delay of outgoing light. It samples the existing trajectories for display and leaves the gravity integrator on its shared coordinate clock.
 
 The WebGL gas integrator uses double-precision WebAssembly SIMD where available and falls back to JavaScript with the same equations. When editing the integrator, update both implementations and regenerate the checked-in kernel with Clang 21 and LLD.

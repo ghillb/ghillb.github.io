@@ -1,15 +1,15 @@
 struct Frame {
   viewToSystem: mat3x3f,
-  observer: vec4f,
+  observer: vec4f, // xyz: position, w: lens half-span in horizon radii
   frustum: vec4f,
   primaryFrame: vec4f,
   secondaryFrame: vec4f,
   primaryLens: vec4f,
   secondaryLens: vec4f,
   primaryX: vec4f,
-  primaryY: vec4f,
+  primaryY: vec4f, // xyz: disk basis, w: radiance target height
   secondaryX: vec4f,
-  secondaryY: vec4f,
+  secondaryY: vec4f, // xyz: disk basis, w: jet intensity
   deflectionDomain: vec4f,
   optics: vec4f,
   merger: vec4f,
@@ -277,15 +277,79 @@ fn filteredRadiance(map: texture_2d<f32>, disk: i32, uv: vec2f, outer: f32, mome
     mix(radianceAt(c, disk, outer, momentum), radianceAt(d, disk, outer, momentum), f.x), f.y);
 }
 
+// Convolve narrow strands with a pixel footprint, preserving their energy.
+fn strand(r: f32, radius: f32, pixel: f32) -> f32 {
+  let variance = radius * radius + pixel * pixel / 6.0;
+  return radius * inverseSqrt(variance) * exp(-r * r / variance);
+}
+
+// Project the disk normal into the lens plane, in horizon radii.
+fn jetEmission(local: vec2f, normal: vec3f, time: f32, seed: f32, opacity: f32, pixelSize: f32) -> vec3f {
+  let intensity = frame.secondaryY.w;
+  if (intensity == 0.0) { return vec3f(0.0); }
+  let axis = normal * frame.viewToSystem;
+  let span = length(axis.xy);
+  if (span < .08) { return vec3f(0.0); }
+  let direction = axis.xy / span;
+  let point = local * frame.observer.w;
+  let along = dot(point, direction);
+  let z = abs(along) / span;
+  let side = dot(point, vec2f(-direction.y, direction.x));
+  let envelope = .12 + .056 * z;
+  if (z > 39.0 || abs(along) < 2.35 || abs(side) > 3.8 * envelope) { return vec3f(0.0); }
+
+  // The fast spine and slower outer plasma arrive at different apparent speeds.
+  let mu = sign(along) * axis.z;
+  let delay = 1.0 - .88 * mu;
+  let flow = z * delay - time * 10.0 + seed;
+  let outerFlow = z * (1.0 - .55 * mu) - time * 6.25 + seed;
+  let pulse = valueNoise(vec2f(flow * .32, seed), 256.0);
+  let eddy = valueNoise(vec2f(outerFlow * .24, seed + 8.0), 256.0) - .5;
+
+  // Standing compression zones get farther apart as the jet opens.
+  let phase = 12.0 * log(1.0 + .14 * z) + seed;
+  let shock = exp(5.5 * (cos(phase) - 1.0));
+  let width = envelope * (1.0 - .25 * shock + .18 * eddy);
+  let pixel = pixelSize / width;
+  let x = side / width - .32 * eddy;
+  let twist = .55 * outerFlow + .85 * eddy;
+  let warp = valueNoise(vec2f(outerFlow * .53, x * 2.3 + seed), 256.0) - .5;
+  let r = x + .19 * warp;
+  let fine = valueNoise(vec2f(outerFlow * 1.4, r * 7.0 + seed), 256.0);
+  let textureGain = 1.0 + .85 * warp + (fine - .5) * (1.0 - smoothstep(.08, .42, pixel));
+
+  let knots = .38 + 2.5 * pulse * pulse * pulse + .6 * shock;
+  let spine = strand(x - .09 * sin(twist), .22, pixel) * knots;
+  let threads = strand(r - .52 * sin(twist), .115, pixel)
+    + .76 * strand(r + .60 * sin(twist + .7), .14, pixel);
+  let rim = strand(abs(r) - .84, .16, pixel);
+  let sheath = exp(-1.6 * r * r);
+  let halo = exp(-.42 * x * x);
+  let light = vec3f(.83, .95, 1.0) * spine
+    + vec3f(.31, .66, 1.0) * threads * (.22 + .36 * pulse) * textureGain
+    + vec3f(.10, .36, 1.0) * (rim * .19 + sheath * (.34 + .38 * shock)) * textureGain
+    + vec3f(.15, .22, .62) * halo * .098;
+  // Compress the Doppler contrast so the counterjet remains visible.
+  let beam = min(3.2, 1.0 / (delay * delay));
+  let fade = smoothstep(2.35, 3.65, abs(along)) * (1.0 - smoothstep(13.0, 39.0, z));
+  let visibility = 1.0 - opacity * (1.0 - smoothstep(-.16, .16, mu));
+  return light * (intensity * beam * fade * visibility * 5.0 / (z + 1.0));
+}
+
 fn observeHole(map: texture_2d<f32>, disk: i32, screen: vec2f, image: vec4f, x: vec4f, y: vec3f) -> vec4f {
   let local = (screen - image.xy) / image.zw;
-  if (max(abs(local.x), abs(local.y)) > 1.0) { return vec4f(0.0); }
+  let normal = cross(x.xyz, y);
+  let pixelSize = 2.0 * frame.observer.w / (image.w * frame.primaryY.w);
+  if (max(abs(local.x), abs(local.y)) > 1.0) {
+    return vec4f(jetEmission(local, normal, frame.optics.w, x.w, 0.0, pixelSize), 0.0);
+  }
   let ray = normalize(frame.viewToSystem * vec3f(local * frame.frustum.zw, -1.0));
   let inverseRadius = 1.0 / length(frame.observer.xyz);
   let radial = frame.observer.xyz * inverseRadius;
   let angular = cross(radial, ray) / (inverseRadius * sqrt(1.0 - inverseRadius));
   let uv = vec2f(local.x, -local.y) * .5 + vec2f(.5);
-  return filteredRadiance(map, disk, uv, x.w, dot(angular, cross(x.xyz, y)));
+  let light = filteredRadiance(map, disk, uv, x.w, dot(angular, normal));
+  return light + vec4f(jetEmission(local, normal, frame.optics.w, x.w, light.a, pixelSize), 0.0);
 }
 
 fn deflectionAt(impact: f32) -> f32 {
